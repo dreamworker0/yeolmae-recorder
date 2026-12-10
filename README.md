@@ -73,3 +73,7 @@ public static partial class DriveConfig
 ## 사용한 것
 
 - [NAudio](https://github.com/naudio/NAudio): 마이크 녹음, Media Foundation AAC 변환
+
+## 라이선스
+
+[MIT](LICENSE). NAudio는 자체 라이선스(MIT)를 따릅니다.
