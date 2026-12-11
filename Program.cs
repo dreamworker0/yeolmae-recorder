@@ -242,7 +242,9 @@ internal static class Program
             Say($"이 PC AAC 모노 비트레이트(kbps): {AacEncoder.DescribeAvailable(rec.SampleRate)}");
 
             var m4a = Path.Combine(AppPaths.Archive, $"시험녹음_{session.Id}.m4a");
-            var len = AacEncoder.Encode(session.WavPath, m4a);
+            session.AppVersion = AppInfo.Version;
+            session.Mode = rec.RawApplied ? "raw" : "default";
+            var len = AacEncoder.Encode(session.WavPath, m4a, comment: g => Finalizer.DescribeForTag(session, g));
             Say($"m4a 저장: {m4a} ({new FileInfo(m4a).Length:N0}바이트, {len.TotalSeconds:F1}초)");
 
             File.Delete(session.WavPath);

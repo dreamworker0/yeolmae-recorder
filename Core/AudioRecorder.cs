@@ -45,7 +45,7 @@ public sealed class AudioRecorder : IDisposable
     public bool IsRecording { get; private set; }
 
     /// <summary>Raw 모드가 적용됐는가(false면 윈도우의 잡음 제거가 켜진 채로 녹음 중)</summary>
-    public bool RawApplied => _capture?.RawApplied == true;
+    public bool RawApplied { get; private set; }
 
     /// <summary>로그용 한 줄 설명: 처리 모드·저음 컷·입력 볼륨</summary>
     public string ProcessingInfo { get; private set; } = "";
@@ -81,6 +81,7 @@ public sealed class AudioRecorder : IDisposable
             throw;
         }
 
+        RawApplied = _capture.RawApplied; // 정지한 뒤에도 알 수 있게 남겨 둔다
         var wf = _capture.WaveFormat!;
         _channels = wf.Channels;
         _bytesPerSample = wf.BitsPerSample / 8;

@@ -94,3 +94,25 @@ public static partial class DriveConfig
 - 잡음 제거, 자동 음량 조절, 무음 잘라내기는 하지 않습니다. 녹음 길이는 실제 경과 시간과 같습니다(직접 누른 일시 정지 시간만 빠짐).
 - 화면 파형은 말소리 대역(300Hz 이상)만 따로 재서 −70~0dB 눈금으로 보여 줍니다. 화면 표시용일 뿐 파일과는 상관없습니다.
 - 윈도우 AAC 인코더는 m4a 맨 앞에 약 40ms의 완전한 무음(인코더 여백)을 붙입니다. 바탕 잡음을 잴 때는 앞 1초를 빼고 재세요: `ffmpeg -ss 1 -i 파일.m4a -af "volumedetect,astats=metadata=0" -f null -`
+
+## m4a 태그 (집 PC가 읽는 정보)
+
+0.3.2부터 m4a에 아래 태그를 넣습니다. `ffprobe -v error -show_entries format_tags=encoder,comment 파일.m4a`로 볼 수 있습니다.
+
+- `encoder`: `yeolmae-rec 0.3.2`
+- `comment`: 공백으로 나눈 `key=value` 항목
+  ```
+  yeolmae-rec 0.3.2 mode=raw hp=80Hz gain=+18.2dB start=2026-12-14T10:01:12+09:00 pauses=1834.2s/612.0s;5400.0s/300.0s
+  ```
+
+| 항목 | 뜻 |
+|---|---|
+| `mode` | `raw` = 윈도우 처리 없음, `default` = Raw 실패(윈도우 잡음 제거 켜짐), `unknown` = 예전 버전이 남긴 녹음 |
+| `hp` | 저음 컷 주파수 |
+| `gain` | 변환할 때 파일 전체에 곱한 배율. `none` = 배율 없음(예전 16비트 WAV) |
+| `start` | 녹음 시작 시각 |
+| `pauses` | 일시 정지마다 `파일 안 위치(초)/실제로 쉰 시간(초)`, `;`로 나눔. 없으면 `none`, 쉰 시간을 모르면 `?` |
+
+- 파일 안 위치는 일시 정지 시간을 뺀 녹음 시간 기준입니다. 실제 시각 = `start` + 파일 위치 + 그 앞의 쉰 시간 합.
+- 태그 없는 m4a는 0.3.1 이전 버전이 만든 것입니다.
+- 윈도우 AAC 인코더는 태그를 넣지 못합니다. 그래서 만든 파일의 목차(`moov/udta/meta/ilst`)를 직접 고칩니다(`Core/Mp4Tags.cs`). 이 인코더는 목차를 소리 데이터 뒤에 두므로 소리 데이터 위치는 바뀌지 않습니다. 구조가 예상과 다르면 태그 없이 저장하고 로그에 남깁니다.

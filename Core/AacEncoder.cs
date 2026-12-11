@@ -49,13 +49,15 @@ public static class AacEncoder
     /// float WAV: 먼저 끝까지 읽어 최대치를 재고, 최대치가 −1dBFS가 되도록 파일 전체에 같은 배율을 곱한다.
     /// (구간마다 다른 배율을 쓰는 자동 음량 조절이 아니다. 가까운 소리와 먼 소리의 크기 차이는 그대로다.)
     /// </summary>
-    public static TimeSpan Encode(string wavPath, string m4aPath, Action<double>? progress = null)
+    /// <param name="comment">있으면 m4a에 encoder·comment 태그를 넣는다. 인자는 적용한 배율(dB, 예전 16비트 WAV는 null).</param>
+    public static TimeSpan Encode(string wavPath, string m4aPath, Action<double>? progress = null, Func<double?, string>? comment = null)
     {
         EnsureStarted();
         var tmp = m4aPath + ".tmp.mp4"; // 싱크 라이터는 확장자로 컨테이너를 고른다
         if (File.Exists(tmp)) File.Delete(tmp);
 
         TimeSpan wavLength;
+        double? gainDb = null;
         using (var reader = new WaveFileReader(wavPath))
         {
             wavLength = reader.TotalTime;
@@ -67,6 +69,7 @@ public static class AacEncoder
             {
                 float peak = ScanPeak(reader, f => progress?.Invoke(f * scanShare));
                 float gain = peak > 0 ? Math.Min(MaxGain, PeakTarget / peak) : 1f;
+                gainDb = Math.Round(20 * Math.Log10(gain), 1);
                 Log.Info($"변환: 최대치 {Db(peak)}dBFS → 파일 전체 고정 배율 {Db(gain)}dB");
                 reader.Position = 0;
                 ISampleProvider sp = reader.ToSampleProvider();
@@ -96,6 +99,18 @@ public static class AacEncoder
             }
         }
 
+        if (comment != null)
+        {
+            var text = comment(gainDb);
+            try
+            {
+                if (Mp4Tags.Write(tmp, AppInfo.Tag, text)) Log.Info($"태그: {text}");
+                else Log.Warn("m4a 구조가 예상과 달라 태그를 넣지 않았습니다(소리는 정상).");
+            }
+            catch (Exception ex) { Log.Warn($"태그를 넣지 못했습니다(소리는 정상): {ex.Message}"); }
+        }
+
+        // 태그를 넣은 뒤의 파일로 길이를 확인한다(태그 때문에 파일이 상했으면 여기서 걸린다).
         TimeSpan outLength;
         using (var check = new MediaFoundationReader(tmp))
             outLength = check.TotalTime;

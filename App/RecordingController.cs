@@ -66,7 +66,10 @@ public sealed class RecordingController
         if (_rec == null || Current == null || _rec.Paused) return;
         _rec.Paused = true;
         PausedSince = DateTime.Now;
-        Log.Info($"[{Current.Id}] 일시 정지 (지금까지 {Elapsed:hh\\:mm\\:ss})");
+        var at = Elapsed.TotalSeconds;
+        Current.Pauses.Add(new PauseMark { At = Math.Round(at, 1), PausedAt = DateTimeOffset.Now });
+        TrySaveSession(Current);
+        Log.Info($"[{Current.Id}] 일시 정지 (파일 위치 {at:0.0}초, 지금까지 {Elapsed:hh\\:mm\\:ss})");
         Changed?.Invoke();
     }
 
@@ -77,8 +80,24 @@ public sealed class RecordingController
         var rest = PausedSince is { } p ? DateTime.Now - p : TimeSpan.Zero;
         _rec.Paused = false;
         PausedSince = null;
+        CloseOpenPause(Current, rest);
         Log.Info($"[{Current.Id}] 다시 녹음 (쉰 시간 {rest:hh\\:mm\\:ss})");
         Changed?.Invoke();
+    }
+
+    /// <summary>열려 있는(다시 녹음 전) 일시 정지에 쉰 시간을 채우고 세션을 저장한다.</summary>
+    private static void CloseOpenPause(RecordingSession s, TimeSpan rest)
+    {
+        var open = s.Pauses.LastOrDefault(p => p.PausedSeconds == null);
+        if (open == null) return;
+        open.PausedSeconds = Math.Round(rest.TotalSeconds, 1);
+        TrySaveSession(s);
+    }
+
+    private static void TrySaveSession(RecordingSession s)
+    {
+        try { s.Save(); }
+        catch (Exception ex) { Log.Warn($"[{s.Id}] 세션 정보 저장 실패: {ex.Message}"); }
     }
 
     /// <summary>지금 녹음이 어떤 수업인지 보여 줄 말.</summary>
@@ -120,6 +139,9 @@ public sealed class RecordingController
             _rec = new AudioRecorder();
             _rec.UnexpectedStop += OnUnexpectedStop;
             _rec.Start(_device, session.WavPath);
+            session.AppVersion = AppInfo.Version;
+            session.Mode = _rec.RawApplied ? "raw" : "default";
+            TrySaveSession(session);
             Current = session;
             PausedSince = null;
             PowerGuard.Hold();
@@ -148,6 +170,7 @@ public sealed class RecordingController
         if (_rec == null || session == null) return;
 
         var length = _rec.Duration;
+        if (PausedSince is { } ps) CloseOpenPause(session, DateTime.Now - ps); // 쉬는 중에 정지
         CleanupRecorder();
         PowerGuard.Release();
         Current = null;
@@ -190,6 +213,7 @@ public sealed class RecordingController
         var session = Current;
         if (_rec == null || session == null) return;
         var length = _rec.Duration;
+        if (PausedSince is { } ps) CloseOpenPause(session, DateTime.Now - ps);
         CleanupRecorder();
         PowerGuard.Release();
         Current = null;

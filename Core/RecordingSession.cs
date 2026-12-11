@@ -18,6 +18,15 @@ public sealed class RecordingSession
     public DateTimeOffset? ClassStart { get; set; }
     public DateTimeOffset? ClassEnd { get; set; }
 
+    /// <summary>녹음한 앱 버전(예: 0.3.2). 예전 버전이 남긴 세션은 null</summary>
+    public string? AppVersion { get; set; }
+
+    /// <summary>녹음 방식: raw(윈도우 처리 없음) / default(Raw 실패, 윈도우 잡음 제거 켜짐). 모르면 null</summary>
+    public string? Mode { get; set; }
+
+    /// <summary>일시 정지 기록. 앱이 꺼져도 남도록 누를 때마다 저장한다.</summary>
+    public List<PauseMark> Pauses { get; set; } = new();
+
     public string WavPath => Path.Combine(AppPaths.Recording, $"rec_{Id}.wav");
     public string JsonPath => Path.Combine(AppPaths.Recording, $"rec_{Id}.json");
 
@@ -44,4 +53,15 @@ public sealed class RecordingSession
     public static RecordingSession Load(string jsonPath) =>
         JsonSerializer.Deserialize<RecordingSession>(File.ReadAllText(jsonPath), JsonOpts)
         ?? throw new InvalidDataException($"세션 파일을 읽을 수 없습니다: {jsonPath}");
+}
+
+/// <summary>
+/// 일시 정지 한 번. At = 파일 안 위치(녹음 시작 기준, 일시 정지 시간을 뺀 초),
+/// PausedSeconds = 실제로 쉰 시간(초). 아직 다시 녹음하지 않았으면 null.
+/// </summary>
+public sealed class PauseMark
+{
+    public double At { get; set; }
+    public double? PausedSeconds { get; set; }
+    public DateTimeOffset PausedAt { get; set; }
 }
