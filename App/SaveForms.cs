@@ -18,7 +18,7 @@ public sealed class StopDialog : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "열매똑똑 녹음 — 녹음 정지";
         Font = new Font("맑은 고딕", 11f);
-        Icon = TrayIcons.Get(true, false);
+        Icon = AppIcon.Get();
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;

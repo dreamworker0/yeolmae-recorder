@@ -18,7 +18,7 @@ public sealed class AlertForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = title;
         Font = new Font("맑은 고딕", 11f);
-        Icon = TrayIcons.Get(false, false);
+        Icon = AppIcon.Get();
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;

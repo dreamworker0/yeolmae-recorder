@@ -7,11 +7,12 @@ namespace YeolmaeRecorder.Core;
 /// <summary>
 /// 마이크를 Raw(처리 안 된) 모드로 받아 32비트 float 모노 WAV로 쓴다. 5초마다 디스크에 확정한다.
 ///
-/// 들어온 소리에 하는 일은 아래 셋뿐이고, 모두 시간에 따라 바뀌지 않는 고정 처리다.
+/// 들어온 소리에 하는 일은 아래 둘뿐이고, 모두 시간에 따라 바뀌지 않는 고정 처리다.
 ///   1) 채널 평균으로 모노 만들기
-///   2) 80Hz 아래 자르기(2차 고역 통과). Raw 신호에는 직류·초저음 흔들림이 매우 크게 들어 있어서 필요하다.
+///   2) 80Hz 아래 자르기(2차 고역 통과). Raw 신호에는 직류·초저음 흔들림이 크게 들어 있을 때가 있어서 필요하다.
 ///      말소리 대역(100Hz 이상)은 건드리지 않는다.
-///   3) Raw 모드일 때 윈도우 입력 볼륨의 +dB 증폭(100% = +20dB)만큼 되돌리기(고정 배율).
+/// 크기는 녹음 중에는 그대로 두고, m4a로 바꿀 때 파일 전체에 같은 배율을 곱해 맞춘다(AacEncoder).
+/// Raw 신호의 크기는 노트북 상태에 따라 달라진다(재부팅 전후로 30dB 넘게 차이 난 적 있음). 그래서 녹음 중에 미리 정한 배율을 곱하지 않는다.
 /// 잡음 제거·자동 음량 조절·무음 잘라내기는 하지 않는다. 녹음 길이 = 실제 경과 시간(일시 정지 제외).
 /// float으로 저장하므로 녹음 중에는 소리가 찌그러지지(클리핑) 않는다.
 ///
@@ -34,7 +35,6 @@ public sealed class AudioRecorder : IDisposable
 
     private int _channels, _bytesPerSample;
     private bool _isFloat;
-    private float _gain = 1f;
     private Biquad _hp;
     private Biquad _meterHp1, _meterHp2; // 화면 막대용 300Hz 고역 통과(4차)
     public const double MeterBandHz = 300;
@@ -47,7 +47,7 @@ public sealed class AudioRecorder : IDisposable
     /// <summary>Raw 모드가 적용됐는가(false면 윈도우의 잡음 제거가 켜진 채로 녹음 중)</summary>
     public bool RawApplied => _capture?.RawApplied == true;
 
-    /// <summary>로그용 한 줄 설명: 처리 모드·고정 배율</summary>
+    /// <summary>로그용 한 줄 설명: 처리 모드·저음 컷·입력 볼륨</summary>
     public string ProcessingInfo { get; private set; } = "";
 
     private volatile bool _paused;
@@ -94,21 +94,16 @@ public sealed class AudioRecorder : IDisposable
             throw new NotSupportedException($"지원하지 않는 마이크 형식: {SourceFormat}");
         }
 
-        // Raw 모드에서는 윈도우 입력 볼륨의 하드웨어 증폭(+dB)이 그대로 들어온다 → 그만큼 고정 배율로 되돌린다.
-        double boostDb = 0;
-        if (_capture.RawApplied)
-        {
-            try { boostDb = Math.Max(0, device.AudioEndpointVolume.MasterVolumeLevel); }
-            catch (Exception ex) { Log.Warn($"입력 볼륨(dB)을 읽지 못해 배율 1로 둡니다: {ex.Message}"); }
-        }
-        _gain = (float)Math.Pow(10, -boostDb / 20);
+        string vol = "";
+        try { vol = $", 입력 볼륨 {device.AudioEndpointVolume.MasterVolumeLevelScalar:P0}({device.AudioEndpointVolume.MasterVolumeLevel:+0.0;-0.0}dB)"; }
+        catch { /* 기록용이라 못 읽어도 그만 */ }
         _hp = Biquad.HighPass(SampleRate, HighPassHz);
         _meterHp1 = Biquad.HighPass(SampleRate, MeterBandHz);
         _meterHp2 = Biquad.HighPass(SampleRate, MeterBandHz);
 
         ProcessingInfo = _capture.RawApplied
-            ? $"처리 모드 Raw(윈도우 잡음 제거·자동 음량 꺼짐) 적용됨, {HighPassHz:0}Hz 저음 컷, 볼륨 증폭 되돌림 {-boostDb:0.0}dB"
-            : $"⚠ Raw 모드 실패({_capture.RawError}) → 윈도우 기본 처리(잡음 제거 등)가 켜진 채 녹음, {HighPassHz:0}Hz 저음 컷";
+            ? $"처리 모드 Raw(윈도우 잡음 제거·자동 음량 꺼짐) 적용됨, {HighPassHz:0}Hz 저음 컷{vol}"
+            : $"⚠ Raw 모드 실패({_capture.RawError}) → 윈도우 기본 처리(잡음 제거 등)가 켜진 채 녹음, {HighPassHz:0}Hz 저음 컷{vol}";
         if (_capture.RawApplied) Log.Info(ProcessingInfo); else Log.Warn(ProcessingInfo);
 
         _wav = new CrashSafeWavWriter(wavPath, SampleRate);
@@ -137,7 +132,7 @@ public sealed class AudioRecorder : IDisposable
                 double sum = 0;
                 for (int c = 0; c < _channels; c++)
                     sum += ReadSample(src, baseIdx + c * _bytesPerSample);
-                float v = (float)(_hp.Process(sum / _channels) * _gain);
+                float v = (float)_hp.Process(sum / _channels);
                 _mono[f] = v;
                 float a = (float)Math.Abs(_meterHp2.Process(_meterHp1.Process(v)));
                 if (a > max) max = a;

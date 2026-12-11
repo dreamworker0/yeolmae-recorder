@@ -66,6 +66,24 @@ public sealed class LevelMeter : Control
     }
 }
 
+/// <summary>앱 아이콘(잎 달린 열매 + 마이크): 창 제목 표시줄·작업 표시줄용. exe 안의 app.ico를 읽는다.</summary>
+public static class AppIcon
+{
+    private static Icon? _icon;
+
+    public static Icon Get()
+    {
+        if (_icon != null) return _icon;
+        try
+        {
+            using var s = typeof(AppIcon).Assembly.GetManifestResourceStream("YeolmaeRecorder.app.ico");
+            if (s != null) return _icon = new Icon(s);
+        }
+        catch { /* 아래 기본 아이콘으로 */ }
+        return _icon = TrayIcons.Get(false, false);
+    }
+}
+
 /// <summary>트레이 아이콘: 회색(대기)·빨강(녹음 중), 노란 점 = 수업표 오래됨/주의.</summary>
 public static class TrayIcons
 {

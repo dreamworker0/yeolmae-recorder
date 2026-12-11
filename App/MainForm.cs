@@ -63,7 +63,7 @@ public sealed class MainForm : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "열매똑똑 녹음" + (app.TestMode ? " [시험 모드: 드라이브에 올리지 않음]" : "");
         Font = new Font("맑은 고딕", 10f);
-        Icon = TrayIcons.Get(false, false);
+        Icon = AppIcon.Get();
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(640, 640);
         MinimumSize = new Size(560, 560);

@@ -12,8 +12,11 @@ public static class AacEncoder
     /// </summary>
     public const int BitRate = 96000;
 
-    /// <summary>float WAV의 최대치를 이 값(−1dBFS) 아래로 맞춘다. 넘지 않으면 배율 1(그대로).</summary>
-    private const float PeakCeiling = 0.891f;
+    /// <summary>float WAV의 최대치를 이 값(−1dBFS)에 맞춘다(작으면 키우고 크면 줄인다).</summary>
+    private const float PeakTarget = 0.891f;
+
+    /// <summary>키우는 배율의 한도(+40dB). 거의 무음인 파일의 잡음만 크게 키우지 않게.</summary>
+    private const float MaxGain = 100f;
 
     private static bool _started;
     private static readonly object Gate = new();
@@ -43,7 +46,7 @@ public static class AacEncoder
     /// 임시 .mp4로 만든 뒤 길이를 확인하고 최종 경로로 이름을 바꾼다.
     /// 반쯤 만들어진 m4a가 남지 않게 하려는 것이다. 만든 m4a의 길이를 돌려준다.
     ///
-    /// float WAV: 먼저 끝까지 읽어 최대치를 재고, 0dB 근처를 넘으면 파일 전체에 같은 배율을 곱해 넘치지 않게 한다.
+    /// float WAV: 먼저 끝까지 읽어 최대치를 재고, 최대치가 −1dBFS가 되도록 파일 전체에 같은 배율을 곱한다.
     /// (구간마다 다른 배율을 쓰는 자동 음량 조절이 아니다. 가까운 소리와 먼 소리의 크기 차이는 그대로다.)
     /// </summary>
     public static TimeSpan Encode(string wavPath, string m4aPath, Action<double>? progress = null)
@@ -63,7 +66,7 @@ public static class AacEncoder
             if (isFloat)
             {
                 float peak = ScanPeak(reader, f => progress?.Invoke(f * scanShare));
-                float gain = peak > PeakCeiling ? PeakCeiling / peak : 1f;
+                float gain = peak > 0 ? Math.Min(MaxGain, PeakTarget / peak) : 1f;
                 Log.Info($"변환: 최대치 {Db(peak)}dBFS → 파일 전체 고정 배율 {Db(gain)}dB");
                 reader.Position = 0;
                 ISampleProvider sp = reader.ToSampleProvider();
