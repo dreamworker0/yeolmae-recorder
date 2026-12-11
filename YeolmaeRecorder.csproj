@@ -9,7 +9,7 @@
     <AssemblyName>YeolmaeRecorder</AssemblyName>
     <RootNamespace>YeolmaeRecorder</RootNamespace>
     <Product>열매똑똑 녹음</Product>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <!-- 더블클릭 하나로 실행: 런타임까지 묶은 단일 exe -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>

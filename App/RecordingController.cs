@@ -52,6 +52,9 @@ public sealed class RecordingController
 
     public float ReadPeak() => _rec?.ReadPeakAndReset() ?? 0f;
 
+    /// <summary>처리 안 된(Raw) 소리로 녹음 중인가. false면 윈도우 잡음 제거가 켜진 채 녹음 중.</summary>
+    public bool RawApplied => _rec?.RawApplied == true;
+
     public bool IsPaused => _rec?.Paused == true;
 
     /// <summary>일시 정지를 누른 때(없으면 null)</summary>
@@ -120,8 +123,12 @@ public sealed class RecordingController
             Current = session;
             PausedSince = null;
             PowerGuard.Hold();
-            Log.Info($"[{session.Id}] 녹음 시작: {CurrentLabel} / 마이크 {_device.FriendlyName} ({_rec.SourceFormat})");
+            Log.Info($"[{session.Id}] 녹음 시작: {CurrentLabel} / 마이크 {_device.FriendlyName} ({_rec.SourceFormat}) / {_rec.ProcessingInfo}");
             Changed?.Invoke();
+            if (!_rec.RawApplied)
+                Notice?.Invoke("윈도우 잡음 제거가 켜진 채 녹음 중",
+                    "이 마이크는 「처리 안 된 소리」로 열 수 없었습니다. 멀리 있는 목소리가 작게 녹음될 수 있습니다. " +
+                    "설정 › 시스템 › 소리 › 입력 장치에서 「오디오 향상」을 꺼 주세요.", true);
             return true;
         }
         catch (Exception ex)

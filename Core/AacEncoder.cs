@@ -1,15 +1,19 @@
 using NAudio.MediaFoundation;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 
 namespace YeolmaeRecorder.Core;
 
-/// <summary>WAV → m4a(AAC, 모노). 윈도우에 들어 있는 Media Foundation AAC 인코더를 쓴다.</summary>
+/// <summary>WAV → m4a(AAC, 모노, 48kHz). 윈도우에 들어 있는 Media Foundation AAC 인코더를 쓴다.</summary>
 public static class AacEncoder
 {
     /// <summary>
-    /// 64kbps 모노. 2시간에 약 58MB(요구: 100MB 이하). 이 노트북 인코더는 48/64/96/128kbps를 제공한다.
+    /// 96kbps 모노. 2시간에 약 86MB(요구: 100MB 이하). 이 노트북 인코더는 48/64/96/128kbps를 제공한다.
     /// </summary>
-    public const int BitRate = 64000;
+    public const int BitRate = 96000;
+
+    /// <summary>float WAV의 최대치를 이 값(−1dBFS) 아래로 맞춘다. 넘지 않으면 배율 1(그대로).</summary>
+    private const float PeakCeiling = 0.891f;
 
     private static bool _started;
     private static readonly object Gate = new();
@@ -38,6 +42,9 @@ public static class AacEncoder
     /// <summary>
     /// 임시 .mp4로 만든 뒤 길이를 확인하고 최종 경로로 이름을 바꾼다.
     /// 반쯤 만들어진 m4a가 남지 않게 하려는 것이다. 만든 m4a의 길이를 돌려준다.
+    ///
+    /// float WAV: 먼저 끝까지 읽어 최대치를 재고, 0dB 근처를 넘으면 파일 전체에 같은 배율을 곱해 넘치지 않게 한다.
+    /// (구간마다 다른 배율을 쓰는 자동 음량 조절이 아니다. 가까운 소리와 먼 소리의 크기 차이는 그대로다.)
     /// </summary>
     public static TimeSpan Encode(string wavPath, string m4aPath, Action<double>? progress = null)
     {
@@ -49,7 +56,26 @@ public static class AacEncoder
         using (var reader = new WaveFileReader(wavPath))
         {
             wavLength = reader.TotalTime;
-            IWaveProvider src = progress == null ? reader : new CountingProvider(reader, reader.Length, progress);
+            bool isFloat = reader.WaveFormat.Encoding == WaveFormatEncoding.IeeeFloat;
+            const double scanShare = 0.2; // 진행률: 최대치 재기 0~20%, 변환 20~100%
+
+            IWaveProvider pcm16;
+            if (isFloat)
+            {
+                float peak = ScanPeak(reader, f => progress?.Invoke(f * scanShare));
+                float gain = peak > PeakCeiling ? PeakCeiling / peak : 1f;
+                Log.Info($"변환: 최대치 {Db(peak)}dBFS → 파일 전체 고정 배율 {Db(gain)}dB");
+                reader.Position = 0;
+                ISampleProvider sp = reader.ToSampleProvider();
+                if (gain != 1f) sp = new VolumeSampleProvider(sp) { Volume = gain };
+                pcm16 = new SampleToWaveProvider16(sp);
+            }
+            else pcm16 = reader; // 예전 버전의 16비트 WAV
+
+            IWaveProvider src = progress == null
+                ? pcm16
+                : new CountingProvider(pcm16, (long)(reader.Length / reader.WaveFormat.BlockAlign) * 2,
+                    f => progress(isFloat ? scanShare + f * (1 - scanShare) : f));
             MediaFoundationResampler? resampler = null;
             if (reader.WaveFormat.SampleRate is not (44100 or 48000))
             {
@@ -77,6 +103,33 @@ public static class AacEncoder
         File.Move(tmp, m4aPath, overwrite: false);
         progress?.Invoke(1.0);
         return outLength;
+    }
+
+    private static string Db(float v) => v <= 0 ? "-inf" : (20 * Math.Log10(v)).ToString("0.0");
+
+    /// <summary>float WAV 전체의 |값| 최대치</summary>
+    private static float ScanPeak(WaveFileReader reader, Action<double> report)
+    {
+        var sp = reader.ToSampleProvider();
+        var buf = new float[48000];
+        float peak = 0;
+        long total = Math.Max(1, reader.Length), lastTick = 0;
+        int n;
+        while ((n = sp.Read(buf, 0, buf.Length)) > 0)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                float a = Math.Abs(buf[i]);
+                if (a > peak && !float.IsNaN(a)) peak = a;
+            }
+            long now = Environment.TickCount64;
+            if (now - lastTick >= 100)
+            {
+                lastTick = now;
+                report(Math.Min(1.0, (double)reader.Position / total));
+            }
+        }
+        return peak;
     }
 
     /// <summary>인코더가 원본을 얼마나 읽었는지 세어 진행률(0~1)을 알린다.</summary>

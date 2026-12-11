@@ -19,7 +19,7 @@ public sealed class MainForm : Form
 
     private readonly Label _lblState = new() { AutoSize = true, Font = new Font("맑은 고딕", 11f, FontStyle.Bold) };
     private readonly Label _lblTime = new() { AutoSize = true, Font = new Font("맑은 고딕", 22f, FontStyle.Bold), Text = "00:00:00" };
-    private readonly WaveformView _meter = new() { Dock = DockStyle.Top, Height = 72 };
+    private readonly WaveformView _meter = new() { Dock = DockStyle.Top, Height = 96 };
     private readonly SavePanel _save = new() { Visible = false };
     private readonly System.Windows.Forms.Timer _saveHide = new() { Interval = 30000 };
     private readonly Button _btnPause = new()
@@ -470,7 +470,9 @@ public sealed class MainForm : Form
         bool quiet = _quietSince != DateTime.MaxValue && DateTime.UtcNow - _quietSince > TimeSpan.FromSeconds(15);
         _lblHint.Text = quiet
             ? "⚠ 15초 넘게 소리가 거의 들어오지 않습니다. 마이크를 확인하세요."
-            : $"마이크: {c.DeviceName}  ·  말할 때 파형이 출렁이면 정상입니다.";
-        _lblHint.ForeColor = quiet ? Color.DarkRed : Color.DimGray;
+            : c.RawApplied
+                ? $"마이크: {c.DeviceName}  ·  처리 안 된 원음(Raw)  ·  말할 때 파형이 출렁이면 정상입니다."
+                : $"⚠ 마이크: {c.DeviceName}  ·  윈도우 잡음 제거가 켜진 채 녹음 중(먼 목소리가 작아질 수 있음)";
+        _lblHint.ForeColor = quiet || !c.RawApplied ? Color.DarkRed : Color.DimGray;
     }
 }

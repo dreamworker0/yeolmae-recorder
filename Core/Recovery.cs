@@ -40,8 +40,8 @@ public static class Recovery
                 }
 
                 long bytes = new FileInfo(wav).Length;
-                int rate = ReadSampleRate(wav);
-                var length = TimeSpan.FromSeconds(Math.Max(0, bytes - 44) / 2.0 / rate);
+                var (rate, bps) = ReadInfo(wav);
+                var length = TimeSpan.FromSeconds((double)Math.Max(0, bytes - 44) / bps / rate);
                 list.Add(new OrphanRecording(session, length, bytes));
             }
             catch (Exception ex)
@@ -63,14 +63,15 @@ public static class Recovery
         return list.OrderBy(o => o.Session.StartedAt).ToList();
     }
 
-    private static int ReadSampleRate(string wav)
+    /// <summary>샘플레이트와 샘플 바이트 수(예전 16비트 = 2, 지금 float = 4). 헤더가 이상하면 48kHz float로 본다.</summary>
+    private static (int Rate, int Bps) ReadInfo(string wav)
     {
         using var fs = new FileStream(wav, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        if (fs.Length < 28) return 48000;
-        var buf = new byte[4];
-        fs.Seek(24, SeekOrigin.Begin);
-        fs.ReadExactly(buf);
-        int rate = BitConverter.ToInt32(buf);
-        return rate is >= 8000 and <= 192000 ? rate : 48000;
+        try
+        {
+            var (rate, bps, _) = CrashSafeWavWriter.ReadInfo(fs);
+            return (rate, bps);
+        }
+        catch { return (48000, 4); }
     }
 }

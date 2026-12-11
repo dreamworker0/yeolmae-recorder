@@ -123,7 +123,7 @@ public sealed class WaveformView : Control
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
-        Height = 72;
+        Height = 96;
     }
 
     public Mode State
@@ -132,13 +132,20 @@ public sealed class WaveformView : Control
         set { if (_mode != value) { _mode = value; Invalidate(); } }
     }
 
-    /// <summary>0~1 선형 피크(약 50ms마다).</summary>
+    /// <summary>막대 높이의 아래 끝(dBFS). −70~0dB를 높이 0~1로 고르게(dB 그대로) 나눈다.</summary>
+    private const float MinDb = -70f;
+
+    /// <summary>눈금선을 긋는 dB 값</summary>
+    private static readonly float[] Ticks = { -60f, -40f, -20f };
+
+    private static float Frac(float db) => Math.Clamp((db - MinDb) / -MinDb, 0f, 1f);
+
+    /// <summary>선형 피크(1 = 0dBFS, 약 50ms마다).</summary>
     public void Push(float peak)
     {
-        _lastDb = peak <= 0.00001f ? -90 : 20 * MathF.Log10(peak);
-        // -54dB~0dB를 0~1로, 작은 소리도 보이게 살짝 부풀림
-        float v = Math.Clamp((_lastDb + 54f) / 54f, 0f, 1f);
-        v = MathF.Pow(v, 1.6f);
+        _lastDb = peak <= 0.0000001f ? -140 : 20 * MathF.Log10(peak);
+        // 작은 소리도 보이게: 예전(−54dB부터, 작은 값은 더 눌러 그림) 대신 −70dB부터 dB 그대로
+        float v = Frac(_lastDb);
         _hist[_head] = v;
         _head = (_head + 1) % _hist.Length;
         _count = Math.Min(_count + 1, _hist.Length);
@@ -181,13 +188,32 @@ public sealed class WaveformView : Control
         }
 
         float pad = LogicalToDeviceUnits(10);
-        float left = pad, right = Width - pad - LogicalToDeviceUnits(54); // 오른쪽은 dB 숫자 자리
+        float gutter = LogicalToDeviceUnits(24); // 왼쪽 dB 눈금 숫자 자리
+        float left = pad + gutter, right = Width - pad - LogicalToDeviceUnits(54); // 오른쪽은 dB 숫자 자리
         float mid = Height / 2f;
         float half = Height / 2f - LogicalToDeviceUnits(9);
 
         // 가운데 기준선
         using (var center = new Pen(Color.FromArgb(40, 255, 255, 255), 1f) { DashStyle = DashStyle.Dot })
             g.DrawLine(center, left, mid, right, mid);
+
+        // dB 눈금: 가운데에서 위아래로 같은 거리에 선을 긋고, 숫자는 위쪽에만 적는다(위에서부터 −20, −40, −60).
+        if (_mode != Mode.Idle)
+        {
+            using var tickPen = new Pen(Color.FromArgb(28, 255, 255, 255), 1f) { DashStyle = DashStyle.Dash };
+            using var tickFont = new Font("맑은 고딕", 6.5f);
+            using var tickBrush = new SolidBrush(Color.FromArgb(120, 200, 205, 215));
+            foreach (var t in Ticks)
+            {
+                float y = Frac(t) * half;
+                g.DrawLine(tickPen, left, mid - y, right, mid - y);
+                g.DrawLine(tickPen, left, mid + y, right, mid + y);
+                string label = $"{t:0}";
+                var ts = g.MeasureString(label, tickFont);
+                float ly = mid - y - ts.Height / 2;
+                g.DrawString(label, tickFont, tickBrush, left - ts.Width - 2, ly);
+            }
+        }
 
         Color accent = _mode switch
         {
@@ -239,7 +265,7 @@ public sealed class WaveformView : Control
         // 오른쪽 dB 숫자 / 상태 글자
         using var small = new Font("맑은 고딕", 8.5f);
         using var dim = new SolidBrush(Color.FromArgb(150, 220, 225, 235));
-        string db = _mode == Mode.Recording ? (_lastDb <= -89 ? "−∞ dB" : $"{_lastDb:0} dB") : "";
+        string db = _mode == Mode.Recording ? (_lastDb <= -139 ? "−∞ dB" : _lastDb > 0 ? $"+{_lastDb:0} dB" : $"{_lastDb:0} dB") : "";
         var sz = g.MeasureString(db, small);
         g.DrawString(db, small, dim, Width - pad - sz.Width, mid - sz.Height / 2);
 

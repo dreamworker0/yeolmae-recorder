@@ -5,7 +5,7 @@ param(
     [string]$App = 'D:\apps\호야녹음\app'
 )
 $app   = $App
-$stage = Join-Path $Stage 'YeolmaeRecorder.exe'
+$newExe = Join-Path $Stage 'YeolmaeRecorder.exe'  # PowerShell 변수는 대소문자를 가리지 않으므로 $Stage와 다른 이름
 $done  = Join-Path $Stage 'swap_done.txt'
 Remove-Item $done -ErrorAction SilentlyContinue
 
@@ -26,7 +26,7 @@ while ($true) {
 Get-Process YeolmaeRecorder -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\*" } | Stop-Process -Force
 for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 1
-    try { Copy-Item $stage "$app\YeolmaeRecorder.exe" -Force -ErrorAction Stop; "COPIED"; break } catch { }
+    try { Copy-Item $newExe "$app\YeolmaeRecorder.exe" -Force -ErrorAction Stop; "COPIED"; break } catch { }
 }
 Start-Process -FilePath "$app\YeolmaeRecorder.exe"
 Start-Sleep -Seconds 6

@@ -174,7 +174,7 @@ internal static class Program
             using (var rec = new AudioRecorder())
             {
                 rec.Start(device, session.WavPath);
-                Log.Info($"[{session.Id}] 시험 녹음 시작 ({seconds}초)");
+                Log.Info($"[{session.Id}] 시험 녹음 시작 ({seconds}초) / {rec.ProcessingInfo}");
                 Thread.Sleep(seconds * 1000);
                 rec.Stop();
                 Log.Info($"[{session.Id}] 시험 녹음 정지 ({rec.Duration.TotalSeconds:F1}초)");
@@ -221,6 +221,7 @@ internal static class Program
             SystemSounds.Asterisk.Play();
             rec.Start(device, session.WavPath);
             Say($"녹음 시작: {device.FriendlyName} / 원본 형식 {rec.SourceFormat}");
+            Say($"처리: {rec.ProcessingInfo}");
 
             float maxPeak = 0;
             int silentTicks = 0, ticks = 0;
@@ -237,7 +238,7 @@ internal static class Program
             SystemSounds.Asterisk.Play();
 
             Say($"녹음 정지: WAV {rec.Duration.TotalSeconds:F1}초, {new FileInfo(session.WavPath).Length:N0}바이트");
-            Say($"최대 입력 크기: {maxPeak:P0} (무음 구간 {silentTicks}/{ticks})");
+            Say($"최대 입력 크기: {(maxPeak <= 0 ? "-inf" : (20 * Math.Log10(maxPeak)).ToString("0.0"))} dBFS (거의 무음인 0.2초 구간 {silentTicks}/{ticks})");
             Say($"이 PC AAC 모노 비트레이트(kbps): {AacEncoder.DescribeAvailable(rec.SampleRate)}");
 
             var m4a = Path.Combine(AppPaths.Archive, $"시험녹음_{session.Id}.m4a");
