@@ -85,6 +85,22 @@ public sealed class RecordingController
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// 「수업 바뀜 표시」: 지금 실제 시각을 세션에 남긴다(일시 정지 중에도). 녹음 중이 아니면 null.
+    /// 돌려주는 값: (표시한 시각, 이 녹음에서 몇 번째).
+    /// </summary>
+    public (DateTimeOffset At, int Count)? AddMark()
+    {
+        var s = Current;
+        if (_rec == null || s == null) return null;
+        var now = DateTimeOffset.Now;
+        now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond)); // 초 단위로
+        s.Marks.Add(now);
+        TrySaveSession(s);
+        Log.Info($"[{s.Id}] 수업 바뀜 표시 {s.Marks.Count}번째: {now:HH:mm:ss} (파일 위치 {Elapsed.TotalSeconds:0.0}초)");
+        return (now, s.Marks.Count);
+    }
+
     /// <summary>열려 있는(다시 녹음 전) 일시 정지에 쉰 시간을 채우고 세션을 저장한다.</summary>
     private static void CloseOpenPause(RecordingSession s, TimeSpan rest)
     {
@@ -170,6 +186,8 @@ public sealed class RecordingController
         if (_rec == null || session == null) return;
 
         var length = _rec.Duration;
+        session.EndReason ??= "stop";
+        TrySaveSession(session); // 변환 중에 앱이 꺼져도 끝난 이유가 남게
         if (PausedSince is { } ps) CloseOpenPause(session, DateTime.Now - ps); // 쉬는 중에 정지
         CleanupRecorder();
         PowerGuard.Release();
@@ -199,6 +217,7 @@ public sealed class RecordingController
         {
             if (_rec == null || Current == null) return;
             var session = Current;
+            session.EndReason = "error";
             Stop();
             Interrupted?.Invoke(session, ex?.Message ?? "원인 모름");
         });
@@ -213,6 +232,8 @@ public sealed class RecordingController
         var session = Current;
         if (_rec == null || session == null) return;
         var length = _rec.Duration;
+        session.EndReason = why == "윈도우 종료" ? "shutdown" : "error";
+        TrySaveSession(session);
         if (PausedSince is { } ps) CloseOpenPause(session, DateTime.Now - ps);
         CleanupRecorder();
         PowerGuard.Release();

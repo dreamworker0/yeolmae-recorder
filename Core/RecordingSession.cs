@@ -27,6 +27,15 @@ public sealed class RecordingSession
     /// <summary>일시 정지 기록. 앱이 꺼져도 남도록 누를 때마다 저장한다.</summary>
     public List<PauseMark> Pauses { get; set; } = new();
 
+    /// <summary>「수업 바뀜 표시」를 누른 실제 시각들. 누를 때마다 저장한다.</summary>
+    public List<DateTimeOffset> Marks { get; set; } = new();
+
+    /// <summary>
+    /// 이 파일이 끝난 이유: stop(사용자가 정지) / shutdown(윈도우 종료) / error(마이크 빠짐 등).
+    /// null인 채 남은 세션은 앱이 갑자기 꺼진 것 → 태그에는 recovered로 쓴다.
+    /// </summary>
+    public string? EndReason { get; set; }
+
     public string WavPath => Path.Combine(AppPaths.Recording, $"rec_{Id}.wav");
     public string JsonPath => Path.Combine(AppPaths.Recording, $"rec_{Id}.json");
 

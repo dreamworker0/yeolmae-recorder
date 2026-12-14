@@ -1,19 +1,19 @@
 namespace YeolmaeRecorder.Core;
 
 /// <summary>
-/// 파일 이름 규칙.
-///   수업이 정해짐 → 「기관_YYYYMMDD_HHMM.m4a」(HHMM = 수업표의 시작 시각)
-///   수업 없음     → 「녹음_YYYYMMDD_HHMM.m4a」(실제 녹음 시작 시각)
-///   같은 이름이 있으면 _2, _3 … (덮어쓰지 않는다)
+/// 파일 이름 규칙(0.3.3부터, 집 PC 호야 요청).
+///   수업이 정해짐 → 「기관_YYYYMMDD_HHMM.m4a」
+///   수업 없음     → 「녹음_YYYYMMDD_HHMM.m4a」
+///   YYYYMMDD_HHMM은 둘 다 그 파일의 실제 녹음 시작 시각이다(예전에는 수업표의 수업 시작 시각).
+///   같은 분에 시작한 파일이 겹칠 때만 _2, _3 … (덮어쓰지 않는다)
 /// </summary>
 public static class FileNamer
 {
     public static string BaseName(RecordingSession s)
     {
-        if (!string.IsNullOrWhiteSpace(s.Org) && s.ClassStart is { } cs)
-            return $"{Clean(s.Org!)}_{cs:yyyyMMdd}_{cs:HHmm}";
         var t = s.StartedAt.ToLocalTime();
-        return $"녹음_{t:yyyyMMdd}_{t:HHmm}";
+        var org = !string.IsNullOrWhiteSpace(s.Org) && s.ClassStart != null ? Clean(s.Org!) : "녹음";
+        return $"{org}_{t:yyyyMMdd}_{t:HHmm}";
     }
 
     /// <summary>

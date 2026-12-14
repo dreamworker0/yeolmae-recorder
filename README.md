@@ -15,11 +15,13 @@
 
 ## 파일 이름
 
+`YYYYMMDD_HHMM`은 그 파일의 **실제 녹음 시작 시각**입니다(0.3.3부터. 0.3.2까지는 수업표의 수업 시작 시각). 기관은 수업표로 정합니다.
+
 | 경우 | 이름 |
 | --- | --- |
-| 수업 시작 30분 전부터 끝날 때까지 녹음을 시작함 | `<기관>_<YYYYMMDD>_<수업 시작 HHMM>.m4a` |
-| 같은 수업을 한 번 더 녹음함 | `<기관>_<YYYYMMDD>_<HHMM>_2.m4a` |
-| 맞는 수업이 없음 | `녹음_<YYYYMMDD>_<녹음 시작 HHMM>.m4a` |
+| 수업 시작 30분 전부터 끝날 때까지 녹음을 시작함 | `<기관>_<YYYYMMDD>_<HHMM>.m4a` |
+| 맞는 수업이 없음 | `녹음_<YYYYMMDD>_<HHMM>.m4a` |
+| 같은 분에 시작한 파일이 이미 있음 | `<기관>_<YYYYMMDD>_<HHMM>_2.m4a` |
 
 ## 수업표 형식
 
@@ -99,10 +101,10 @@ public static partial class DriveConfig
 
 0.3.2부터 m4a에 아래 태그를 넣습니다. `ffprobe -v error -show_entries format_tags=encoder,comment 파일.m4a`로 볼 수 있습니다.
 
-- `encoder`: `yeolmae-rec 0.3.2`
-- `comment`: 공백으로 나눈 `key=value` 항목
+- `encoder`: `yeolmae-rec <버전>`
+- `comment`: 공백으로 나눈 `key=value` 항목. 새 항목은 끝에 이어 붙이고, 있던 항목의 이름과 형식은 바꾸지 않습니다.
   ```
-  yeolmae-rec 0.3.2 mode=raw hp=80Hz gain=+18.2dB start=2026-12-14T10:01:12+09:00 pauses=1834.2s/612.0s;5400.0s/300.0s
+  yeolmae-rec 0.3.3 mode=raw hp=80Hz gain=-18.3dB start=2026-12-14T15:01:19+09:00 pauses=none marks=2026-12-14T16:00:12+09:00 split=stop peak=+17.3dB rms=-21.0dB
   ```
 
 | 항목 | 뜻 |
@@ -112,6 +114,9 @@ public static partial class DriveConfig
 | `gain` | 변환할 때 파일 전체에 곱한 배율. `none` = 배율 없음(예전 16비트 WAV) |
 | `start` | 녹음 시작 시각 |
 | `pauses` | 일시 정지마다 `파일 안 위치(초)/실제로 쉰 시간(초)`, `;`로 나눔. 없으면 `none`, 쉰 시간을 모르면 `?` |
+| `marks` (0.3.3) | 「수업 바뀜 표시」(버튼·Ctrl+Alt+M·트레이 메뉴)를 누른 실제 시각, `,`로 나눔. 없으면 `none` |
+| `split` (0.3.3) | 이 파일이 끝난 이유. `stop` = 사용자가 정지, `shutdown` = 윈도우 종료, `error` = 마이크 빠짐 등, `recovered` = 앱이 갑자기 꺼진 뒤 다시 켜서 살림 |
+| `peak`, `rms` (0.3.3) | 배율을 곱하기 전 원래 소리의 최대값과 전체 평균(RMS), dBFS. float로 녹음해서 `peak`는 0을 넘을 수 있음. 모르면 `none` |
 
 - 파일 안 위치는 일시 정지 시간을 뺀 녹음 시간 기준입니다. 실제 시각 = `start` + 파일 위치 + 그 앞의 쉰 시간 합.
 - 태그 없는 m4a는 0.3.1 이전 버전이 만든 것입니다.

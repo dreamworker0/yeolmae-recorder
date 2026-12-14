@@ -101,7 +101,11 @@ public sealed class TrayApp : ApplicationContext
             ShowMain();
 
         // 지난번에 마무리되지 못한 녹음이 있으면 알려 준다.
-        _main.BeginInvoke(() => CheckOrphans(prompt: true));
+        // --finalize-orphans: 시험 모드에서만. 알림 창 없이 정리 안 된 녹음을 바로 마무리(복구 시험용)
+        if (TestMode && Environment.GetCommandLineArgs().Contains("--finalize-orphans"))
+            _main.BeginInvoke(() => { CheckOrphans(prompt: false); FinalizeOrphansNow(); });
+        else
+            _main.BeginInvoke(() => CheckOrphans(prompt: true));
 
         if (startRecordingNow && TestMode)
             _main.BeginInvoke(() => StartRecording(null, confirmSwitch: false)); // 강제 종료 시험용
@@ -114,6 +118,7 @@ public sealed class TrayApp : ApplicationContext
             t.Tick += (_, _) =>
             {
                 sec++;
+                if (sec is 4 or 24 && Environment.GetCommandLineArgs().Contains("--mark-test")) AddMark();
                 if (sec == 6) TogglePause();
                 else if (sec == 20) TogglePause();
                 else if (sec == 28) { t.Stop(); Controller.Stop(); }
@@ -387,6 +392,16 @@ public sealed class TrayApp : ApplicationContext
 
     private int _pauseReminded;
 
+    /// <summary>「수업 바뀜 표시」(창 버튼·트레이 메뉴·Ctrl+Alt+M). 녹음 중이 아니면 아무것도 하지 않는다.</summary>
+    public void AddMark()
+    {
+        var r = Controller.AddMark();
+        if (r is not { } m) return;
+        _tray.ShowBalloonTip(3000, "수업 바뀜을 표시했습니다",
+            $"{m.At:HH:mm:ss} ({m.Count}번째). 녹음은 그대로 이어집니다.", ToolTipIcon.Info);
+        _main.RefreshRecording();
+    }
+
     /// <summary>일시 정지를 잊고 강의를 다시 시작하는 일을 막기 위해 10분, 20분… 마다 알린다.</summary>
     private void CheckPauseReminder()
     {
@@ -554,6 +569,7 @@ public sealed class TrayApp : ApplicationContext
 
         if (Controller.IsRecording)
         {
+            _menu.Items.Add("◆ 수업 바뀜 표시 (Ctrl+Alt+M)", null, (_, _) => AddMark());
             _menu.Items.Add(Controller.IsPaused ? "▶ 다시 녹음 (일시 정지 풀기)" : "⏸ 일시 정지 (쉬는 시간)", null, (_, _) => TogglePause());
             _menu.Items.Add("■ 녹음 정지", null, (_, _) => StopRecording());
         }

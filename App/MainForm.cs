@@ -28,6 +28,13 @@ public sealed class MainForm : Form
         BackColor = Color.FromArgb(245, 176, 60), ForeColor = Color.Black, FlatStyle = FlatStyle.Flat,
         Font = new Font("맑은 고딕", 12f, FontStyle.Bold),
     };
+    private readonly Button _btnMark = new()
+    {
+        Text = "◆ 수업 바뀜 표시", AutoSize = true, Padding = new Padding(6, 2, 6, 2),
+        BackColor = Color.FromArgb(70, 110, 190), ForeColor = Color.White, FlatStyle = FlatStyle.Flat,
+        Font = new Font("맑은 고딕", 10f, FontStyle.Bold), Anchor = AnchorStyles.Right,
+    };
+    private readonly ToolTip _tips = new();
     private readonly Label _lblHint = new() { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = Color.DimGray };
     private readonly Button _btnStop = new()
     {
@@ -99,9 +106,15 @@ public sealed class MainForm : Form
         var recButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
         recButtons.Controls.Add(_btnPause);
         recButtons.Controls.Add(_btnStop);
+        _btnMark.FlatAppearance.BorderSize = 0;
+        _tips.SetToolTip(_btnMark, "수업이 바뀔 때 한 번 누르세요. 지금 시각을 녹음 파일에 남깁니다.\n단축키 Ctrl+Alt+M (창이 가려져 있어도 됩니다)");
         _btnPause.FlatAppearance.BorderSize = 0;
         _btnStop.FlatAppearance.BorderSize = 0;
-        recTable.Controls.Add(recButtons, 1, 1);
+        // 일시 정지·정지 아래 줄에 「수업 바뀜 표시」(한 줄에 셋을 두면 창 폭을 넘는다)
+        var recRight = new TableLayoutPanel { AutoSize = true, ColumnCount = 1, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+        recRight.Controls.Add(recButtons, 0, 0);
+        recRight.Controls.Add(_btnMark, 0, 1);
+        recTable.Controls.Add(recRight, 1, 1);
         // 파형 자리: 녹음 중에는 파형, 저장하는 동안과 끝난 뒤 30초는 저장 진행 막대
         var meterHost = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, Margin = Padding.Empty };
         meterHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -149,6 +162,7 @@ public sealed class MainForm : Form
         _btnStartFree.Click += (_, _) => _app.StartRecording(null);
         _btnStop.Click += (_, _) => _app.StopRecording();
         _btnPause.Click += (_, _) => _app.TogglePause();
+        _btnMark.Click += (_, _) => _app.AddMark();
         _cmbMic.SelectedIndexChanged += (_, _) => OnMicChanged();
         _btnMicRefresh.Click += (_, _) => FillMics();
         _btnVol100.Click += (_, _) => SetVolume100();
@@ -407,6 +421,10 @@ public sealed class MainForm : Form
         _btnStop.Enabled = rec;
         _btnStop.BackColor = rec ? Color.FromArgb(200, 40, 40) : Color.Silver;
         _btnPause.Enabled = rec;
+        _btnMark.Enabled = rec;
+        _btnMark.BackColor = rec ? Color.FromArgb(70, 110, 190) : Color.Silver;
+        int marks = c.Current?.Marks.Count ?? 0;
+        _btnMark.Text = marks > 0 ? $"◆ 수업 바뀜 표시 ({marks})" : "◆ 수업 바뀜 표시";
         _btnPause.Text = paused ? "▶ 다시 녹음" : "⏸ 일시 정지";
         _btnPause.BackColor = !rec ? Color.Silver : paused ? Color.FromArgb(30, 150, 80) : Color.FromArgb(245, 176, 60);
         _btnPause.ForeColor = paused ? Color.White : Color.Black;
@@ -474,5 +492,39 @@ public sealed class MainForm : Form
                 ? $"마이크: {c.DeviceName}  ·  처리 안 된 원음(Raw)  ·  말할 때 파형이 출렁이면 정상입니다."
                 : $"⚠ 마이크: {c.DeviceName}  ·  윈도우 잡음 제거가 켜진 채 녹음 중(먼 목소리가 작아질 수 있음)";
         _lblHint.ForeColor = quiet || !c.RawApplied ? Color.DarkRed : Color.DimGray;
+    }
+
+    // ───────── 전역 단축키 Ctrl+Alt+M = 수업 바뀜 표시 ─────────
+    private const int WM_HOTKEY = 0x0312;
+    private const int MarkHotkeyId = 0x4D41;
+    private const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_NOREPEAT = 0x4000;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (!RegisterHotKey(Handle, MarkHotkeyId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.M))
+            Log.Warn($"단축키 Ctrl+Alt+M을 쓸 수 없습니다(다른 프로그램이 사용 중일 수 있음, 오류 {System.Runtime.InteropServices.Marshal.GetLastWin32Error()}). 「수업 바뀜 표시」 버튼은 그대로 쓸 수 있습니다.");
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        UnregisterHotKey(Handle, MarkHotkeyId);
+        base.OnHandleDestroyed(e);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == MarkHotkeyId)
+        {
+            _app.AddMark();
+            return;
+        }
+        base.WndProc(ref m);
     }
 }

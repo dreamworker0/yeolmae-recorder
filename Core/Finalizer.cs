@@ -89,7 +89,7 @@ public static class Finalizer
 
             Log.Info($"[{s.Id}] 변환 시작 → {name} (녹음 {length:hh\\:mm\\:ss})");
             progress?.Report(new(name, "encode", 0));
-            var outLen = AacEncoder.Encode(s.WavPath, local, f => progress?.Report(new(name, "encode", f)), g => DescribeForTag(s, g));
+            var outLen = AacEncoder.Encode(s.WavPath, local, f => progress?.Report(new(name, "encode", f)), lv => DescribeForTag(s, lv));
             var item = new ArchiveItem
             {
                 FileName = name,
@@ -131,18 +131,30 @@ public static class Finalizer
     /// mode: raw / default(Raw 실패, 윈도우 잡음 제거 켜짐) / unknown(예전 버전이 남긴 녹음)
     /// gain: 파일 전체에 곱한 배율. none = 배율 없이 그대로(예전 16비트 WAV)
     /// pauses: 일시 정지마다 「파일 안 위치(초)/실제로 쉰 시간(초)」, 없으면 none. 쉰 시간을 모르면 ?
+    /// 0.3.3부터 끝에 이어 붙임(기존 항목은 그대로):
+    ///   marks=2026-12-14T15:00:12+09:00,2026-12-14T16:00:03+09:00 split=stop peak=+12.9dB rms=-38.2dB
+    /// marks: 「수업 바뀜 표시」를 누른 실제 시각들(쉼표), 없으면 none
+    /// split: 이 파일이 끝난 이유 stop / shutdown / error / recovered(앱이 갑자기 꺼진 뒤 다시 켜서 살림)
+    /// peak, rms: 배율을 곱하기 전 원래 소리의 최대값·평균(dBFS). float 녹음이라 peak는 0을 넘을 수 있다. 모르면 none
     /// </summary>
-    public static string DescribeForTag(RecordingSession s, double? gainDb)
+    public static string DescribeForTag(RecordingSession s, EncodeLevels lv)
     {
         var inv = System.Globalization.CultureInfo.InvariantCulture;
+        string Dbs(double? v) => v is not { } x ? "none"
+            : double.IsNegativeInfinity(x) ? "-infdB"
+            : (x >= 0 ? "+" : "") + x.ToString("0.0", inv) + "dB";
         string mode = s.Mode ?? "unknown";
-        string gain = gainDb is { } g ? (g >= 0 ? "+" : "") + g.ToString("0.0", inv) + "dB" : "none";
+        string gain = Dbs(lv.GainDb);
         string pauses = s.Pauses.Count == 0
             ? "none"
             : string.Join(";", s.Pauses.Select(p =>
                 p.At.ToString("0.0", inv) + "s/" + (p.PausedSeconds is { } ps ? ps.ToString("0.0", inv) + "s" : "?")));
         string start = s.StartedAt.ToString("yyyy-MM-ddTHH:mm:sszzz", inv);
-        return $"{AppInfo.Tag} mode={mode} hp={AudioRecorder.HighPassHz:0}Hz gain={gain} start={start} pauses={pauses}";
+        string marks = s.Marks.Count == 0 ? "none"
+            : string.Join(",", s.Marks.Select(m => m.ToLocalTime().ToString("yyyy-MM-ddTHH:mm:sszzz", inv)));
+        string split = s.EndReason ?? "recovered";
+        return $"{AppInfo.Tag} mode={mode} hp={AudioRecorder.HighPassHz:0}Hz gain={gain} start={start} pauses={pauses}"
+             + $" marks={marks} split={split} peak={Dbs(lv.PeakDb)} rms={Dbs(lv.RmsDb)}";
     }
 
     /// <summary>보관된 m4a를 드라이브 저장 폴더(0.열매똑똑작업) 바로 아래로 복사하고 크기를 확인한다.</summary>

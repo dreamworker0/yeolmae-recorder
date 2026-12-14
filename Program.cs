@@ -128,15 +128,16 @@ internal static class Program
                 return FileNamer.BaseName(s);
             }
 
-            Check("수업 30분 전(16:30)", "가나다복지관_20261210_1700", NameAt("2026-12-10T16:30+09:00"));
+            Check("수업 30분 전(16:30)", "가나다복지관_20261210_1630", NameAt("2026-12-10T16:30+09:00"));
             Check("수업 31분 전(16:29)", "녹음_20261210_1629", NameAt("2026-12-10T16:29+09:00"));
-            Check("수업 중(18:10)", "가나다복지관_20261210_1700", NameAt("2026-12-10T18:10+09:00"));
-            Check("끝 시각(19:00)", "가나다복지관_20261210_1700", NameAt("2026-12-10T19:00+09:00"));
+            Check("수업 중(18:10)", "가나다복지관_20261210_1810", NameAt("2026-12-10T18:10+09:00"));
+            Check("끝 시각(19:00)", "가나다복지관_20261210_1900", NameAt("2026-12-10T19:00+09:00"));
             Check("끝난 뒤(19:01)", "녹음_20261210_1901", NameAt("2026-12-10T19:01+09:00"));
-            Check("연속 수업 사이(10:50)", "라마바센터_20261211_1100", NameAt("2026-12-11T10:50+09:00"));
-            Check("연속 수업 첫 시간(09:05)", "라마바센터_20261211_0900", NameAt("2026-12-11T09:05+09:00"));
+            Check("연속 수업 사이(10:50)", "라마바센터_20261211_1050", NameAt("2026-12-11T10:50+09:00"));
+            Check("연속 수업 첫 시간(09:05)", "라마바센터_20261211_0905", NameAt("2026-12-11T09:05+09:00"));
             Check("빈 시간(13:10)", "녹음_20261211_1310", NameAt("2026-12-11T13:10+09:00"));
-            Check("다음 수업 30분 전(13:30)", "라마바센터_20261211_1400", NameAt("2026-12-11T13:30+09:00"));
+            Check("한 칸 안 두 번째 수업(15:01:19)", "라마바센터_20261211_1501", NameAt("2026-12-11T15:01:19+09:00"));
+            Check("다음 수업 30분 전(13:30)", "라마바센터_20261211_1330", NameAt("2026-12-11T13:30+09:00"));
         }
 
         // 같은 이름이 있을 때 _2, _3
@@ -244,7 +245,8 @@ internal static class Program
             var m4a = Path.Combine(AppPaths.Archive, $"시험녹음_{session.Id}.m4a");
             session.AppVersion = AppInfo.Version;
             session.Mode = rec.RawApplied ? "raw" : "default";
-            var len = AacEncoder.Encode(session.WavPath, m4a, comment: g => Finalizer.DescribeForTag(session, g));
+            session.EndReason = "stop";
+            var len = AacEncoder.Encode(session.WavPath, m4a, comment: lv => Finalizer.DescribeForTag(session, lv));
             Say($"m4a 저장: {m4a} ({new FileInfo(m4a).Length:N0}바이트, {len.TotalSeconds:F1}초)");
 
             File.Delete(session.WavPath);

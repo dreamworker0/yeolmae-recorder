@@ -5,6 +5,12 @@ using NAudio.Wave.SampleProviders;
 namespace YeolmaeRecorder.Core;
 
 /// <summary>WAV → m4a(AAC, 모노, 48kHz). 윈도우에 들어 있는 Media Foundation AAC 인코더를 쓴다.</summary>
+/// <summary>변환 때 잰 값. 예전 16비트 WAV는 모두 null.</summary>
+/// <param name="GainDb">파일 전체에 곱한 배율</param>
+/// <param name="PeakDb">배율을 곱하기 전 원래 소리의 최대값(dBFS, float라 0을 넘을 수 있음)</param>
+/// <param name="RmsDb">배율을 곱하기 전 원래 소리 전체의 평균 크기(RMS, dBFS)</param>
+public readonly record struct EncodeLevels(double? GainDb, double? PeakDb, double? RmsDb);
+
 public static class AacEncoder
 {
     /// <summary>
@@ -49,15 +55,15 @@ public static class AacEncoder
     /// float WAV: 먼저 끝까지 읽어 최대치를 재고, 최대치가 −1dBFS가 되도록 파일 전체에 같은 배율을 곱한다.
     /// (구간마다 다른 배율을 쓰는 자동 음량 조절이 아니다. 가까운 소리와 먼 소리의 크기 차이는 그대로다.)
     /// </summary>
-    /// <param name="comment">있으면 m4a에 encoder·comment 태그를 넣는다. 인자는 적용한 배율(dB, 예전 16비트 WAV는 null).</param>
-    public static TimeSpan Encode(string wavPath, string m4aPath, Action<double>? progress = null, Func<double?, string>? comment = null)
+    /// <param name="comment">있으면 m4a에 encoder·comment 태그를 넣는다. 인자는 변환 때 잰 값.</param>
+    public static TimeSpan Encode(string wavPath, string m4aPath, Action<double>? progress = null, Func<EncodeLevels, string>? comment = null)
     {
         EnsureStarted();
         var tmp = m4aPath + ".tmp.mp4"; // 싱크 라이터는 확장자로 컨테이너를 고른다
         if (File.Exists(tmp)) File.Delete(tmp);
 
         TimeSpan wavLength;
-        double? gainDb = null;
+        var levels = new EncodeLevels(null, null, null);
         using (var reader = new WaveFileReader(wavPath))
         {
             wavLength = reader.TotalTime;
@@ -67,10 +73,10 @@ public static class AacEncoder
             IWaveProvider pcm16;
             if (isFloat)
             {
-                float peak = ScanPeak(reader, f => progress?.Invoke(f * scanShare));
+                var (peak, rms) = ScanLevels(reader, f => progress?.Invoke(f * scanShare));
                 float gain = peak > 0 ? Math.Min(MaxGain, PeakTarget / peak) : 1f;
-                gainDb = Math.Round(20 * Math.Log10(gain), 1);
-                Log.Info($"변환: 최대치 {Db(peak)}dBFS → 파일 전체 고정 배율 {Db(gain)}dB");
+                levels = new EncodeLevels(Round1(gain), Round1(peak), Round1(rms));
+                Log.Info($"변환: 최대치 {Db(peak)}dBFS, 평균 {Db((float)rms)}dBFS → 파일 전체 고정 배율 {Db(gain)}dB");
                 reader.Position = 0;
                 ISampleProvider sp = reader.ToSampleProvider();
                 if (gain != 1f) sp = new VolumeSampleProvider(sp) { Volume = gain };
@@ -101,7 +107,7 @@ public static class AacEncoder
 
         if (comment != null)
         {
-            var text = comment(gainDb);
+            var text = comment(levels);
             try
             {
                 if (Mp4Tags.Write(tmp, AppInfo.Tag, text)) Log.Info($"태그: {text}");
@@ -125,12 +131,17 @@ public static class AacEncoder
 
     private static string Db(float v) => v <= 0 ? "-inf" : (20 * Math.Log10(v)).ToString("0.0");
 
-    /// <summary>float WAV 전체의 |값| 최대치</summary>
-    private static float ScanPeak(WaveFileReader reader, Action<double> report)
+    /// <summary>배율(선형) → dB, 소수 첫째 자리. 0이면 −∞.</summary>
+    private static double Round1(double v) => v <= 0 ? double.NegativeInfinity : Math.Round(20 * Math.Log10(v), 1);
+
+    /// <summary>float WAV 전체의 |값| 최대치와 RMS</summary>
+    private static (float Peak, double Rms) ScanLevels(WaveFileReader reader, Action<double> report)
     {
         var sp = reader.ToSampleProvider();
         var buf = new float[48000];
         float peak = 0;
+        double sumSq = 0;
+        long count = 0;
         long total = Math.Max(1, reader.Length), lastTick = 0;
         int n;
         while ((n = sp.Read(buf, 0, buf.Length)) > 0)
@@ -138,8 +149,11 @@ public static class AacEncoder
             for (int i = 0; i < n; i++)
             {
                 float a = Math.Abs(buf[i]);
-                if (a > peak && !float.IsNaN(a)) peak = a;
+                if (float.IsNaN(a)) continue;
+                if (a > peak) peak = a;
+                sumSq += (double)a * a;
             }
+            count += n;
             long now = Environment.TickCount64;
             if (now - lastTick >= 100)
             {
@@ -147,7 +161,7 @@ public static class AacEncoder
                 report(Math.Min(1.0, (double)reader.Position / total));
             }
         }
-        return peak;
+        return (peak, count > 0 ? Math.Sqrt(sumSq / count) : 0);
     }
 
     /// <summary>인코더가 원본을 얼마나 읽었는지 세어 진행률(0~1)을 알린다.</summary>
