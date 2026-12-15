@@ -36,6 +36,12 @@ public sealed class RecordingSession
     /// </summary>
     public string? EndReason { get; set; }
 
+    /// <summary>입력 없음 경고 구간(파일 위치 초). End가 null이면 녹음이 끝날 때까지 이어진 것.</summary>
+    public List<LowInputSpan> LowInputs { get; set; } = new();
+
+    /// <summary>마이크 쪽 포화(잘림)로 보이는 표본 수. 정지할 때 채운다. 앱이 갑자기 꺼졌으면 null.</summary>
+    public long? ClipSamples { get; set; }
+
     public string WavPath => Path.Combine(AppPaths.Recording, $"rec_{Id}.wav");
     public string JsonPath => Path.Combine(AppPaths.Recording, $"rec_{Id}.json");
 
@@ -73,4 +79,11 @@ public sealed class PauseMark
     public double At { get; set; }
     public double? PausedSeconds { get; set; }
     public DateTimeOffset PausedAt { get; set; }
+}
+
+/// <summary>입력 없음 경고 구간(파일 위치, 초)</summary>
+public sealed class LowInputSpan
+{
+    public double Start { get; set; }
+    public double? End { get; set; }
 }

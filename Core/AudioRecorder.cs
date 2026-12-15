@@ -39,6 +39,44 @@ public sealed class AudioRecorder : IDisposable
     private Biquad _meterHp1, _meterHp2; // 화면 막대용 300Hz 고역 통과(4차)
     public const double MeterBandHz = 300;
 
+    // ── 입력 크기 감시(0.3.4, 호야 요청). 파일에 쓰는 소리(80Hz 컷 뒤)를 1초마다 잰다. 일시 정지 중에는 세지 않는다.
+    /// <summary>이 크기(1초 RMS, dBFS) 아래면 「소리가 거의 안 들어옴」</summary>
+    public const double LowInputDb = -50;
+    /// <summary>이만큼 이어지면 경고한다</summary>
+    public static TimeSpan LowInputAfter { get; set; } = TimeSpan.FromMinutes(2); // 시험 모드에서만 바꾼다
+    /// <summary>이만큼(초) 연속으로 기준을 넘으면 소리가 돌아온 것으로 본다(물건 부딪힘 한 번에 풀리지 않게)</summary>
+    private const int RecoverSeconds = 3;
+    /// <summary>시작 확인용으로 처음 몇 초의 평균 크기를 알린다</summary>
+    public const int FirstLevelSeconds = 10;
+
+    /// <summary>시험 모드 전용: 파일 위치(초) From~To 동안 들어온 소리를 0으로 만든다(마이크를 막은 것처럼).</summary>
+    public static (double From, double To)? TestMuteWindow { get; set; }
+
+    private long _framesWritten;
+    private double _blkSumSq, _firstSumSq;
+    private int _blkCount;
+    private long _firstCount;
+    private bool _firstReported, _lowWarned;
+    private double? _lowStart;
+    private int _okRun;
+    private double _okRunStart;
+
+    /// <summary>처음 10초 평균 크기(dBFS). 캡처 스레드에서 한 번 온다.</summary>
+    public event Action<double>? FirstLevel;
+    /// <summary>소리가 2분 넘게 거의 안 들어옴. 인자 = 그 구간이 시작된 파일 위치(초). 캡처 스레드에서 온다.</summary>
+    public event Action<double>? LowInputStarted;
+    /// <summary>경고했던 구간이 끝남(시작, 끝 파일 위치 초). 캡처 스레드에서 온다.</summary>
+    public event Action<double, double>? LowInputEnded;
+
+    // ── 잘림(포화) 세기: 마이크에서 온 값(80Hz 컷 전)이 그 채널의 최대치에서 똑같은 값으로 3번 넘게 이어지면 포화로 본다.
+    private ClipCounter[] _clip = Array.Empty<ClipCounter>();
+
+    /// <summary>파일에 들어간 소리 중 마이크 쪽에서 포화(잘림)된 것으로 보이는 표본 수(채널 중 가장 많은 값)</summary>
+    public long ClipSamples => _clip.Length == 0 ? 0 : _clip.Max(c => c.Count);
+
+    /// <summary>지금 파일 위치(초)</summary>
+    private double FileSeconds => (double)Interlocked.Read(ref _framesWritten) / Math.Max(1, SampleRate);
+
     public int SampleRate { get; private set; }
     public string SourceFormat { get; private set; } = "";
     public TimeSpan Duration => _wav?.Duration ?? TimeSpan.Zero;
@@ -107,6 +145,8 @@ public sealed class AudioRecorder : IDisposable
             : $"⚠ Raw 모드 실패({_capture.RawError}) → 윈도우 기본 처리(잡음 제거 등)가 켜진 채 녹음, {HighPassHz:0}Hz 저음 컷{vol}";
         if (_capture.RawApplied) Log.Info(ProcessingInfo); else Log.Warn(ProcessingInfo);
 
+        _clip = Enumerable.Range(0, _channels).Select(_ => new ClipCounter()).ToArray();
+
         _wav = new CrashSafeWavWriter(wavPath, SampleRate);
         _sinceCommit.Restart();
         IsRecording = true;
@@ -126,13 +166,21 @@ public sealed class AudioRecorder : IDisposable
             if (frames == 0) return;
             if (_mono.Length < frames) _mono = new float[frames];
 
+            bool paused = _paused;
+            var mute = TestMuteWindow;
+            bool muted = mute is { } mw && FileSeconds >= mw.From && FileSeconds < mw.To;
             float max = 0;
             for (int f = 0; f < frames; f++)
             {
                 int baseIdx = f * frameBytes;
                 double sum = 0;
                 for (int c = 0; c < _channels; c++)
-                    sum += ReadSample(src, baseIdx + c * _bytesPerSample);
+                {
+                    double x = ReadSample(src, baseIdx + c * _bytesPerSample);
+                    if (!paused) _clip[c].Add(x);
+                    sum += x;
+                }
+                if (muted) sum = 0;
                 float v = (float)_hp.Process(sum / _channels);
                 _mono[f] = v;
                 float a = (float)Math.Abs(_meterHp2.Process(_meterHp1.Process(v)));
@@ -140,7 +188,21 @@ public sealed class AudioRecorder : IDisposable
             }
 
             // 일시 정지 중에는 마이크는 계속 열어 두고(다시 열다 실패할 위험 없음) 파일에만 쓰지 않는다.
-            if (!_paused) wav.Write(_mono, frames);
+            if (!paused)
+            {
+                wav.Write(_mono, frames);
+                for (int f = 0; f < frames; f++)
+                {
+                    _blkSumSq += (double)_mono[f] * _mono[f];
+                    if (++_blkCount >= SampleRate)
+                    {
+                        Interlocked.Add(ref _framesWritten, _blkCount);
+                        EndSecond(_blkSumSq, _blkCount);
+                        _blkSumSq = 0;
+                        _blkCount = 0;
+                    }
+                }
+            }
 
             int m = (int)Math.Min(int.MaxValue / 2, max * 100000f);
             int cur;
@@ -162,6 +224,51 @@ public sealed class AudioRecorder : IDisposable
             _stopRequested = true; // 아래 OnStopped에서 두 번 알리지 않게
             ThreadPool.QueueUserWorkItem(_ => UnexpectedStop?.Invoke(ex));
             throw; // 캡처 스레드를 끝낸다
+        }
+    }
+
+    /// <summary>파일에 쓴 1초 분량이 찼을 때(캡처 스레드)</summary>
+    private void EndSecond(double sumSq, int count)
+    {
+        double db = 10 * Math.Log10(sumSq / count + 1e-20);
+        double tEnd = FileSeconds, tStart = tEnd - (double)count / SampleRate;
+
+        if (!_firstReported)
+        {
+            _firstSumSq += sumSq;
+            _firstCount += count;
+            if (_firstCount >= (long)FirstLevelSeconds * SampleRate)
+            {
+                _firstReported = true;
+                FirstLevel?.Invoke(10 * Math.Log10(_firstSumSq / _firstCount + 1e-20));
+            }
+        }
+
+        if (db < LowInputDb)
+        {
+            _okRun = 0;
+            _lowStart ??= tStart;
+            if (!_lowWarned && tEnd - _lowStart.Value >= LowInputAfter.TotalSeconds)
+            {
+                _lowWarned = true;
+                Log.Warn($"입력 없음 경고: 파일 위치 {_lowStart.Value:0}초부터 {LowInputAfter.TotalSeconds:0}초 넘게 {LowInputDb:0}dBFS 아래(지금 {db:0.0}dBFS)");
+                LowInputStarted?.Invoke(_lowStart.Value);
+            }
+        }
+        else if (_lowStart != null)
+        {
+            if (_okRun == 0) _okRunStart = tStart;
+            if (++_okRun >= RecoverSeconds)
+            {
+                if (_lowWarned)
+                {
+                    Log.Info($"입력 다시 들어옴: 파일 위치 {_lowStart.Value:0}~{_okRunStart:0}초가 입력 없음 구간");
+                    LowInputEnded?.Invoke(_lowStart.Value, _okRunStart);
+                }
+                _lowStart = null;
+                _lowWarned = false;
+                _okRun = 0;
+            }
         }
     }
 
@@ -233,5 +340,35 @@ public sealed class AudioRecorder : IDisposable
             _x2 = _x1; _x1 = x; _y2 = _y1; _y1 = y;
             return y;
         }
+    }
+}
+
+/// <summary>
+/// 한 채널의 포화(잘림) 표본 세기. 마이크·드라이버에서 잘린 소리는 그 채널이 낼 수 있는 최대치에서
+/// 똑같은 값이 여러 번 이어진다(평평한 꼭대기). 그 채널의 지금까지 최대치(±0.1%)에서 같은 값이
+/// 3번 이상 이어지면 그 표본들을 센다. 더 큰 값이 나오면 그때까지 센 것은 최대치가 아니었으므로 0부터 다시 센다.
+/// </summary>
+public sealed class ClipCounter
+{
+    private double _last, _max;
+    private int _run;
+    public long Count { get; private set; }
+
+    public void Add(double x)
+    {
+        double a = Math.Abs(x);
+        if (a > _max * 1.001)
+        {
+            _max = a;
+            Count = 0;
+            _run = 1;
+        }
+        else if (x == _last && a >= 0.05 && a >= _max * 0.999)
+        {
+            if (++_run == 3) Count += 3;
+            else if (_run > 3) Count++;
+        }
+        else _run = 1;
+        _last = x;
     }
 }

@@ -136,6 +136,12 @@ public static class Finalizer
     /// marks: 「수업 바뀜 표시」를 누른 실제 시각들(쉼표), 없으면 none
     /// split: 이 파일이 끝난 이유 stop / shutdown / error / recovered(앱이 갑자기 꺼진 뒤 다시 켜서 살림)
     /// peak, rms: 배율을 곱하기 전 원래 소리의 최대값·평균(dBFS). float 녹음이라 peak는 0을 넘을 수 있다. 모르면 none
+    /// 0.3.4부터 끝에 이어 붙임:
+    ///   lowinput=1200-1380,4100-4300 class=2026-12-15T13:00/15:00 clip=0 device="마이크 배열(Realtek(R) Audio)"
+    /// lowinput: 입력 없음 경고 구간(파일 위치 초, 시작-끝). 없으면 none
+    /// class: 녹음에 붙은 수업표 칸(날짜T시작/끝). 수업 없이 녹음했으면 none
+    /// clip: 마이크 쪽 포화(잘림)로 보이는 표본 수. 모르면 none(앱이 갑자기 꺼진 녹음)
+    /// device: 녹음 장치 이름. 공백이 있을 수 있어 큰따옴표로 감싸고 맨 끝에 둔다(이름 속 "는 '로 바꿈)
     /// </summary>
     public static string DescribeForTag(RecordingSession s, EncodeLevels lv)
     {
@@ -153,8 +159,17 @@ public static class Finalizer
         string marks = s.Marks.Count == 0 ? "none"
             : string.Join(",", s.Marks.Select(m => m.ToLocalTime().ToString("yyyy-MM-ddTHH:mm:sszzz", inv)));
         string split = s.EndReason ?? "recovered";
+        string lowinput = s.LowInputs.Count == 0 ? "none"
+            : string.Join(",", s.LowInputs.Select(x =>
+                $"{x.Start.ToString("0", inv)}-{(x.End ?? Math.Max(x.Start, Math.Round(lv.Seconds))).ToString("0", inv)}"));
+        string cls = s.ClassStart is { } a && s.ClassEnd is { } b
+            ? $"{a.ToLocalTime():yyyy-MM-dd}T{a.ToLocalTime():HH:mm}/{b.ToLocalTime():HH:mm}"
+            : "none";
+        string clip = s.ClipSamples is { } c ? c.ToString(inv) : "none";
+        string device = "\"" + (string.IsNullOrWhiteSpace(s.DeviceName) ? "?" : s.DeviceName.Replace('"', '\'')) + "\"";
         return $"{AppInfo.Tag} mode={mode} hp={AudioRecorder.HighPassHz:0}Hz gain={gain} start={start} pauses={pauses}"
-             + $" marks={marks} split={split} peak={Dbs(lv.PeakDb)} rms={Dbs(lv.RmsDb)}";
+             + $" marks={marks} split={split} peak={Dbs(lv.PeakDb)} rms={Dbs(lv.RmsDb)}"
+             + $" lowinput={lowinput} class={cls} clip={clip} device={device}";
     }
 
     /// <summary>보관된 m4a를 드라이브 저장 폴더(0.열매똑똑작업) 바로 아래로 복사하고 크기를 확인한다.</summary>

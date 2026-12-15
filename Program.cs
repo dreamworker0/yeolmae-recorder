@@ -140,6 +140,21 @@ internal static class Program
             Check("다음 수업 30분 전(13:30)", "라마바센터_20261211_1330", NameAt("2026-12-11T13:30+09:00"));
         }
 
+        // 잘림(포화) 세기: 2초 분량 사인파
+        {
+            long Clips(Func<int, double> f) { var cc = new ClipCounter(); for (int i = 0; i < 96000; i++) cc.Add(f(i)); return cc.Count; }
+            double Sine(int i, double hz, double amp) => amp * Math.Sin(2 * Math.PI * hz * i / 48000);
+            double Q24(double v) => Math.Round(v * 8388608) / 8388608; // 24비트 마이크처럼
+            var clipped = Clips(i => Q24(Math.Clamp(Sine(i, 440, 2.0), -1, 1)));
+            var clean = Clips(i => Q24(Sine(i, 440, 0.9)));
+            var cleanLow = Clips(i => Q24(Sine(i, 100, 0.9)));
+            var silent = Clips(_ => 0);
+            Check("잘림: 2배 넘친 440Hz는 많이 셈", "많음", clipped > 10000 ? "많음" : $"{clipped}개");
+            Check("잘림: 안 잘린 440Hz는 0", "0개", $"{clean}개");
+            Check("잘림: 안 잘린 100Hz는 거의 0(10개 이하)", "통과", cleanLow <= 10 ? "통과" : $"{cleanLow}개");
+            Check("잘림: 무음은 0", "0개", $"{silent}개");
+        }
+
         // 같은 이름이 있을 때 _2, _3
         var dummy1 = Path.Combine(AppPaths.Archive, "이름시험_20261210_1700.m4a");
         var dummy2 = Path.Combine(AppPaths.Archive, "이름시험_20261210_1700_2.m4a");
@@ -246,6 +261,7 @@ internal static class Program
             session.AppVersion = AppInfo.Version;
             session.Mode = rec.RawApplied ? "raw" : "default";
             session.EndReason = "stop";
+            session.ClipSamples = rec.ClipSamples;
             var len = AacEncoder.Encode(session.WavPath, m4a, comment: lv => Finalizer.DescribeForTag(session, lv));
             Say($"m4a 저장: {m4a} ({new FileInfo(m4a).Length:N0}바이트, {len.TotalSeconds:F1}초)");
 

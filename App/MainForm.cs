@@ -436,6 +436,7 @@ public sealed class MainForm : Form
             UpdatePausedLabel();
             _lblHint.Text = "쉬는 시간이 끝나면 「▶ 다시 녹음」을 누르세요. 같은 파일에 이어서 녹음됩니다.";
             _lblHint.ForeColor = Color.FromArgb(160, 100, 0);
+            _lblHint.BackColor = Color.Transparent;
             _quietSince = DateTime.MaxValue;
         }
         else if (rec)
@@ -453,6 +454,7 @@ public sealed class MainForm : Form
             _meter.Clear();
             _lblHint.Text = c.IsFinalizing ? "" : "「일시 정지」·「녹음 정지」는 녹음 중에만 눌립니다. 위 목록에서 수업을 두 번 누르거나 「수업 없이 바로 녹음」을 누르세요.";
             _lblHint.ForeColor = Color.DimGray;
+            _lblHint.BackColor = Color.Transparent;
             _quietSince = DateTime.MaxValue;
         }
     }
@@ -486,12 +488,26 @@ public sealed class MainForm : Form
         else _quietSince = DateTime.MaxValue;
 
         bool quiet = _quietSince != DateTime.MaxValue && DateTime.UtcNow - _quietSince > TimeSpan.FromSeconds(15);
+        // 처음 10초 평균 입력(시작 확인용)
+        string first = c.FirstLevelDb is { } fl
+            ? (fl < AudioRecorder.LowInputDb ? $"⚠ 처음 10초 입력 {fl:0}dB — 거의 안 들어옴" : $"처음 10초 입력 {fl:0}dB ✓")
+            : "처음 10초 입력 확인 중…";
+        bool firstBad = c.FirstLevelDb is { } f2 && f2 < AudioRecorder.LowInputDb;
+        if (c.LowInputSince is { } li)
+        {
+            var at = TimeSpan.FromSeconds(li);
+            _lblHint.Text = $"⚠ 2분 넘게 소리가 들어오지 않습니다(녹음 {(int)at.TotalHours:00}:{at.Minutes:00}:{at.Seconds:00}부터). 마이크 음소거·연결을 확인하세요. 녹음은 계속됩니다.";
+            _lblHint.ForeColor = Color.White;
+            _lblHint.BackColor = Color.FromArgb(200, 30, 30);
+            return;
+        }
+        _lblHint.BackColor = Color.Transparent;
         _lblHint.Text = quiet
-            ? "⚠ 15초 넘게 소리가 거의 들어오지 않습니다. 마이크를 확인하세요."
+            ? $"⚠ 15초 넘게 소리가 거의 들어오지 않습니다. 마이크를 확인하세요.  ·  {first}"
             : c.RawApplied
-                ? $"마이크: {c.DeviceName}  ·  처리 안 된 원음(Raw)  ·  말할 때 파형이 출렁이면 정상입니다."
-                : $"⚠ 마이크: {c.DeviceName}  ·  윈도우 잡음 제거가 켜진 채 녹음 중(먼 목소리가 작아질 수 있음)";
-        _lblHint.ForeColor = quiet || !c.RawApplied ? Color.DarkRed : Color.DimGray;
+                ? $"마이크: {c.DeviceName}  ·  처리 안 된 원음(Raw)  ·  {first}  ·  말할 때 파형이 출렁이면 정상입니다."
+                : $"⚠ 마이크: {c.DeviceName}  ·  윈도우 잡음 제거가 켜진 채 녹음 중(먼 목소리가 작아질 수 있음)  ·  {first}";
+        _lblHint.ForeColor = quiet || firstBad || !c.RawApplied ? Color.DarkRed : Color.DimGray;
     }
 
     // ───────── 전역 단축키 Ctrl+Alt+M = 수업 바뀜 표시 ─────────

@@ -39,6 +39,21 @@ public sealed class RecordingController
     /// <summary>저장 끝(UI 스레드). 진행 창을 띄운 마무리에서만 온다.</summary>
     public event Action<FinalizeResult>? SaveDone;
 
+    /// <summary>처음 10초 평균 입력 크기(dBFS)가 나옴(UI 스레드)</summary>
+    public event Action<double>? FirstLevelMeasured;
+
+    /// <summary>소리가 2분 넘게 거의 안 들어옴(UI 스레드). 인자 = 그 구간이 시작된 파일 위치(초)</summary>
+    public event Action<double>? LowInputWarning;
+
+    /// <summary>입력 없음 경고 뒤 소리가 다시 들어옴(UI 스레드)</summary>
+    public event Action? LowInputCleared;
+
+    /// <summary>지금 녹음의 처음 10초 평균 크기(dBFS). 아직이면 null</summary>
+    public double? FirstLevelDb { get; private set; }
+
+    /// <summary>지금 「입력 없음」 경고 중이면 그 구간이 시작된 파일 위치(초)</summary>
+    public double? LowInputSince { get; private set; }
+
     /// <summary>마무리(변환·복사)는 한 번에 하나씩: 이름이 겹치지 않게.</summary>
     private static readonly SemaphoreSlim FinalizeGate = new(1, 1);
 
@@ -154,6 +169,36 @@ public sealed class RecordingController
 
             _rec = new AudioRecorder();
             _rec.UnexpectedStop += OnUnexpectedStop;
+            FirstLevelDb = null;
+            LowInputSince = null;
+            var rec = _rec;
+            _rec.FirstLevel += db => _ui.BeginInvoke(() =>
+            {
+                if (_rec != rec) return;
+                FirstLevelDb = db;
+                Log.Info($"[{session.Id}] 처음 {AudioRecorder.FirstLevelSeconds}초 평균 입력 {db:0.0}dBFS{(db < AudioRecorder.LowInputDb ? " — 거의 안 들어옴" : "")}");
+                FirstLevelMeasured?.Invoke(db);
+                Changed?.Invoke();
+            });
+            _rec.LowInputStarted += start => _ui.BeginInvoke(() =>
+            {
+                if (_rec != rec) return;
+                LowInputSince = start;
+                session.LowInputs.Add(new LowInputSpan { Start = Math.Round(start) });
+                TrySaveSession(session);
+                LowInputWarning?.Invoke(start);
+                Changed?.Invoke();
+            });
+            _rec.LowInputEnded += (start, end) => _ui.BeginInvoke(() =>
+            {
+                if (_rec != rec) return;
+                LowInputSince = null;
+                var open = session.LowInputs.LastOrDefault(x => x.End == null);
+                if (open != null) open.End = Math.Round(end);
+                TrySaveSession(session);
+                LowInputCleared?.Invoke();
+                Changed?.Invoke();
+            });
             _rec.Start(_device, session.WavPath);
             session.AppVersion = AppInfo.Version;
             session.Mode = _rec.RawApplied ? "raw" : "default";
@@ -187,12 +232,15 @@ public sealed class RecordingController
 
         var length = _rec.Duration;
         session.EndReason ??= "stop";
+        session.ClipSamples = _rec.ClipSamples;
         TrySaveSession(session); // 변환 중에 앱이 꺼져도 끝난 이유가 남게
         if (PausedSince is { } ps) CloseOpenPause(session, DateTime.Now - ps); // 쉬는 중에 정지
         CleanupRecorder();
         PowerGuard.Release();
         Current = null;
         PausedSince = null;
+        LowInputSince = null;
+        FirstLevelDb = null;
         Log.Info($"[{session.Id}] 녹음 정지 ({length:hh\\:mm\\:ss})");
         Changed?.Invoke();
         FinalizeInBackground(session, hold, showProgress);
@@ -233,12 +281,15 @@ public sealed class RecordingController
         if (_rec == null || session == null) return;
         var length = _rec.Duration;
         session.EndReason = why == "윈도우 종료" ? "shutdown" : "error";
+        session.ClipSamples = _rec.ClipSamples;
         TrySaveSession(session);
         if (PausedSince is { } ps) CloseOpenPause(session, DateTime.Now - ps);
         CleanupRecorder();
         PowerGuard.Release();
         Current = null;
         PausedSince = null;
+        LowInputSince = null;
+        FirstLevelDb = null;
         Log.Warn($"[{session.Id}] 녹음 중단({why}, {length:hh\\:mm\\:ss}) — 다음 실행 때 마무리");
     }
 

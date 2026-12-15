@@ -71,6 +71,23 @@ public sealed class TrayApp : ApplicationContext
         Controller.Changed += OnChanged;
         Controller.Notice += ShowNotice;
         Controller.Interrupted += ShowInterrupted;
+        Controller.LowInputWarning += ShowLowInput;
+        Controller.LowInputCleared += ClearLowInput;
+        Controller.FirstLevelMeasured += OnFirstLevel;
+        // --lowinput-test 초,초: 시험 모드에서만. 그 파일 위치 동안 소리를 0으로(마이크를 막은 것처럼)
+        if (TestMode)
+        {
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, "--lowinput-test");
+            if (i >= 0 && i + 2 < args.Length && double.TryParse(args[i + 1], out var from) && double.TryParse(args[i + 2], out var to))
+            {
+                AudioRecorder.TestMuteWindow = (from, to);
+                int j = Array.IndexOf(args, "--lowinput-after");
+                if (j >= 0 && j + 1 < args.Length && int.TryParse(args[j + 1], out var after))
+                    AudioRecorder.LowInputAfter = TimeSpan.FromSeconds(after);
+                Log.Info($"시험: 파일 위치 {from}~{to}초 동안 입력을 0으로 만듭니다.");
+            }
+        }
         Controller.SaveProgress += p => _main.ReportSave(p);
         Controller.SaveDone += r => _main.FinishSave(r);
 
@@ -124,6 +141,20 @@ public sealed class TrayApp : ApplicationContext
                 else if (sec == 28) { t.Stop(); Controller.Stop(); }
             };
             t.Start();
+        }
+
+        // --stop-after N: 시험 모드에서만. 녹음 시작 N초 뒤 정지·저장(입력 없음 경고 시험용)
+        if (startRecordingNow && TestMode)
+        {
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, "--stop-after");
+            if (i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out var stopAt))
+            {
+                int sec2 = 0;
+                var t2 = new System.Windows.Forms.Timer { Interval = 1000 };
+                t2.Tick += (_, _) => { if (++sec2 >= stopAt) { t2.Stop(); Controller.Stop(); } };
+                t2.Start();
+            }
         }
 
         // --save-test: 시험 모드에서만. 8초에 정지 창 → 12초에 「노트북에만 저장」으로 정지 → 20초에 「드라이브에 올리기」
@@ -228,6 +259,52 @@ public sealed class TrayApp : ApplicationContext
             () => StartRecording(cls, confirmSwitch: false));
         _alert.FormClosed += (_, _) => _alert = null;
         _alert.Show();
+    }
+
+    private AlertForm? _lowInputAlert;
+
+    /// <summary>녹음 중 2분 넘게 소리가 거의 안 들어옴: 소리 + 맨 위 경고 창 + 트레이 알림. 녹음은 계속된다.</summary>
+    private void ShowLowInput(double since)
+    {
+        try { ShowLowInputCore(since); }
+        catch (Exception ex) { Log.Error("입력 없음 경고 창을 띄우지 못했습니다", ex); }
+    }
+
+    private void ShowLowInputCore(double since)
+    {
+        System.Media.SystemSounds.Hand.Play();
+        _tray.ShowBalloonTip(10000, "⚠ 마이크로 소리가 들어오지 않습니다",
+            "2분 넘게 소리가 거의 없습니다. 녹음은 계속됩니다. 마이크 음소거·연결을 확인하세요.", ToolTipIcon.Warning);
+        _lowInputAlert?.Close();
+        var at = TimeSpan.FromSeconds(since);
+        _lowInputAlert = new AlertForm(
+            "열매똑똑 녹음 — 소리가 들어오지 않습니다",
+            $"⚠ 2분 넘게 마이크로 소리가 거의 들어오지 않습니다 (녹음 {(int)at.TotalHours:00}:{at.Minutes:00}:{at.Seconds:00}부터)"
+                + Environment.NewLine + "녹음은 끊기지 않고 계속되고 있습니다. 아래를 확인해 주세요."
+                + Environment.NewLine + "· 마이크 음소거(노트북 F4 등 마이크 켜고 끄는 키)"
+                + Environment.NewLine + "· 외장 마이크가 빠지지 않았는지, 노트북이 덮여 있지 않은지",
+            "창 열어 파형 보기",
+            "소리가 다시 들어오면 이 창은 저절로 닫힙니다.",
+            ShowMain,
+            closeText: "확인했어요");
+        _lowInputAlert.FormClosed += (_, _) => _lowInputAlert = null;
+        _lowInputAlert.Show();
+        _main.RefreshRecording();
+    }
+
+    private void ClearLowInput()
+    {
+        _lowInputAlert?.Close();
+        _tray.ShowBalloonTip(4000, "소리가 다시 들어옵니다", "녹음은 그대로 이어지고 있습니다.", ToolTipIcon.Info);
+    }
+
+    /// <summary>녹음 시작 후 10초: 입력이 거의 없으면 바로 알린다(정상이면 창 안 문구로만 보여 준다).</summary>
+    private void OnFirstLevel(double db)
+    {
+        if (db >= AudioRecorder.LowInputDb) return;
+        System.Media.SystemSounds.Hand.Play();
+        _tray.ShowBalloonTip(8000, "⚠ 녹음은 시작됐지만 소리가 거의 없습니다",
+            $"처음 10초 평균 {db:0}dB. 마이크 음소거·연결을 확인하세요.", ToolTipIcon.Warning);
     }
 
     public void SaveSettings()
@@ -425,6 +502,7 @@ public sealed class TrayApp : ApplicationContext
 
     private void OnChanged()
     {
+        if (!Controller.IsRecording) _lowInputAlert?.Close(); // 녹음이 끝났으면 입력 없음 경고 창은 의미 없음
         _main.RefreshRecording();
         if (_main.Visible) _main.FillSchedule();
         UpdateTray();

@@ -9,7 +9,8 @@ namespace YeolmaeRecorder.Core;
 /// <param name="GainDb">파일 전체에 곱한 배율</param>
 /// <param name="PeakDb">배율을 곱하기 전 원래 소리의 최대값(dBFS, float라 0을 넘을 수 있음)</param>
 /// <param name="RmsDb">배율을 곱하기 전 원래 소리 전체의 평균 크기(RMS, dBFS)</param>
-public readonly record struct EncodeLevels(double? GainDb, double? PeakDb, double? RmsDb);
+/// <param name="Seconds">녹음(WAV) 길이, 초</param>
+public readonly record struct EncodeLevels(double? GainDb, double? PeakDb, double? RmsDb, double Seconds = 0);
 
 public static class AacEncoder
 {
@@ -18,8 +19,12 @@ public static class AacEncoder
     /// </summary>
     public const int BitRate = 96000;
 
-    /// <summary>float WAV의 최대치를 이 값(−1dBFS)에 맞춘다(작으면 키우고 크면 줄인다).</summary>
-    private const float PeakTarget = 0.891f;
+    /// <summary>
+    /// float WAV의 최대치를 이 값(−3dBFS)에 맞춘다(작으면 키우고 크면 줄인다).
+    /// 0.3.3까지는 −1dBFS였는데, AAC로 압축했다 풀면 큰 소리가 약 1dB 더 튀어나와 −0.01dBFS까지 닿은 파일이 있었다(12/15).
+    /// 2dB 여유를 두어 m4a를 풀었을 때도 잘리지(클리핑) 않게 한다.
+    /// </summary>
+    private const float PeakTarget = 0.708f;
 
     /// <summary>키우는 배율의 한도(+40dB). 거의 무음인 파일의 잡음만 크게 키우지 않게.</summary>
     private const float MaxGain = 100f;
@@ -52,7 +57,7 @@ public static class AacEncoder
     /// 임시 .mp4로 만든 뒤 길이를 확인하고 최종 경로로 이름을 바꾼다.
     /// 반쯤 만들어진 m4a가 남지 않게 하려는 것이다. 만든 m4a의 길이를 돌려준다.
     ///
-    /// float WAV: 먼저 끝까지 읽어 최대치를 재고, 최대치가 −1dBFS가 되도록 파일 전체에 같은 배율을 곱한다.
+    /// float WAV: 먼저 끝까지 읽어 최대치를 재고, 최대치가 −3dBFS가 되도록 파일 전체에 같은 배율을 곱한다.
     /// (구간마다 다른 배율을 쓰는 자동 음량 조절이 아니다. 가까운 소리와 먼 소리의 크기 차이는 그대로다.)
     /// </summary>
     /// <param name="comment">있으면 m4a에 encoder·comment 태그를 넣는다. 인자는 변환 때 잰 값.</param>
@@ -64,9 +69,11 @@ public static class AacEncoder
 
         TimeSpan wavLength;
         var levels = new EncodeLevels(null, null, null);
+        double seconds = 0;
         using (var reader = new WaveFileReader(wavPath))
         {
             wavLength = reader.TotalTime;
+            seconds = wavLength.TotalSeconds;
             bool isFloat = reader.WaveFormat.Encoding == WaveFormatEncoding.IeeeFloat;
             const double scanShare = 0.2; // 진행률: 최대치 재기 0~20%, 변환 20~100%
 
@@ -107,7 +114,7 @@ public static class AacEncoder
 
         if (comment != null)
         {
-            var text = comment(levels);
+            var text = comment(levels with { Seconds = seconds });
             try
             {
                 if (Mp4Tags.Write(tmp, AppInfo.Tag, text)) Log.Info($"태그: {text}");
