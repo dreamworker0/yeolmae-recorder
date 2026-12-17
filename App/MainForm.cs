@@ -452,8 +452,16 @@ public sealed class MainForm : Form
             _lblTime.Text = "00:00:00";
             _meter.State = WaveformView.Mode.Idle;
             _meter.Clear();
-            _lblHint.Text = c.IsFinalizing ? "" : "「일시 정지」·「녹음 정지」는 녹음 중에만 눌립니다. 위 목록에서 수업을 두 번 누르거나 「수업 없이 바로 녹음」을 누르세요.";
-            _lblHint.ForeColor = Color.DimGray;
+            if (!c.IsFinalizing && c.KeepOnNow && c.KeepOnUntil is { } u)
+            {
+                _lblHint.Text = $"⏳ 구글 드라이브가 방금 녹음을 구글 서버로 올리는 중입니다. {u:HH:mm}까지는 노트북을 끄거나 덮지 마세요.";
+                _lblHint.ForeColor = Color.FromArgb(190, 100, 0);
+            }
+            else
+            {
+                _lblHint.Text = c.IsFinalizing ? "" : "「일시 정지」·「녹음 정지」는 녹음 중에만 눌립니다. 위 목록에서 수업을 두 번 누르거나 「수업 없이 바로 녹음」을 누르세요.";
+                _lblHint.ForeColor = Color.DimGray;
+            }
             _lblHint.BackColor = Color.Transparent;
             _quietSince = DateTime.MaxValue;
         }

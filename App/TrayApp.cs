@@ -152,7 +152,7 @@ public sealed class TrayApp : ApplicationContext
             {
                 int sec2 = 0;
                 var t2 = new System.Windows.Forms.Timer { Interval = 1000 };
-                t2.Tick += (_, _) => { if (++sec2 >= stopAt) { t2.Stop(); Controller.Stop(); } };
+                t2.Tick += (_, _) => { if (++sec2 >= stopAt) { t2.Stop(); OpenSaveProgress(willUpload: !TestMode || FakeDrive); Controller.Stop(showProgress: true); } };
                 t2.Start();
             }
         }
@@ -546,9 +546,14 @@ public sealed class TrayApp : ApplicationContext
 
     // ───────── 트레이 ─────────
 
+    private bool _lastKeepOn;
+
     private void Tick()
     {
         _seconds++;
+        // 「끄지 마세요」 안내가 끝나는 순간 창·트레이 문구를 바꾼다
+        bool keepOn = Controller.KeepOnNow;
+        if (keepOn != _lastKeepOn) { _lastKeepOn = keepOn; OnChanged(); }
         if (_seconds % 10 == 0) CheckAlerts();
         if (_seconds % 10 == 5) CheckPauseReminder();
         CheckResumeOffer();
@@ -601,7 +606,9 @@ public sealed class TrayApp : ApplicationContext
             var t = Controller.Elapsed;
             text = $"● 녹음 중 {(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}\n{Controller.CurrentLabel}";
         }
-        else text = Controller.IsFinalizing ? "열매똑똑 녹음 — 저장하는 중" : "열매똑똑 녹음 — 대기 중";
+        else text = Controller.IsFinalizing ? "열매똑똑 녹음 — 저장하는 중"
+            : Controller.KeepOnNow && Controller.KeepOnUntil is { } ku ? $"열매똑똑 녹음 — ⏳ {ku:HH:mm}까지 노트북 끄지 마세요(구글로 올리는 중)"
+            : "열매똑똑 녹음 — 대기 중";
         if (ScheduleStale) text += "\n⚠ 수업표 오래됨";
         if (DriveFolder == null) text += "\n⚠ 저장 폴더 못 찾음";
         if (!DriveAppRunning) text += "\n⚠ Drive 데스크톱 꺼짐";
