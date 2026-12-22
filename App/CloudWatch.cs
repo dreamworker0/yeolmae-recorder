@@ -24,6 +24,7 @@ public sealed class CloudWatch
     private readonly Control _ui;
     private readonly Dictionary<string, Entry> _entries = new();
     private readonly Func<bool> _driveRunning;
+    private readonly HashSet<string> _done = new();
     private bool _busy, _online = true, _stuckTold;
     private DateTime? _doneAt;
 
@@ -44,6 +45,24 @@ public sealed class CloudWatch
 
     /// <summary>지금 노트북을 끄면 녹음이 구글에 못 올라간다(기다리면 올라가는 상황일 때만)</summary>
     public bool ShouldKeepOn { get { var a = Active; return a.Count > 0 && _online && _driveRunning() && !IsStuck(a); } }
+
+    public enum Step { Uploading, Waiting, Done, Unconfirmed }
+
+    /// <summary>저장 화면의 「③ 구글에 올리기」 막대에 보일 상태</summary>
+    public (Step Step, string Text) BarFor(string fileName)
+    {
+        var a = Active;
+        if (a.Count > 0)
+        {
+            if (!_driveRunning()) return (Step.Waiting, "Drive 데스크톱이 꺼져 있음");
+            if (!_online) return (Step.Waiting, "인터넷 연결을 기다리는 중");
+            if (IsStuck(a)) return (Step.Waiting, "20분 넘게 걸림 — 확인 필요");
+            var t = DateTime.Now - a.Min(e => e.Since);
+            return (Step.Uploading, $"올리는 중… {(int)t.TotalMinutes}분 {t.Seconds:00}초째 (아직 끄지 마세요)");
+        }
+        if (_done.Contains(fileName)) return (Step.Done, "✔ 다 올라감 — 이제 꺼도 됩니다");
+        return _entries.ContainsKey(fileName) ? (Step.Uploading, "확인하는 중…") : (Step.Unconfirmed, "확인하지 못함 — 드라이브 아이콘을 봐 주세요");
+    }
 
     /// <summary>창 아래에 보여 줄 말. 없으면 null. Level: 0 다 됨, 1 기다림, 2 확인 필요</summary>
     public (string Text, int Level)? Status()
@@ -101,6 +120,7 @@ public sealed class CloudWatch
             if (state == CloudState.Done)
             {
                 _entries.Remove(name);
+                _done.Add(name);
                 e.Item.CloudDoneAt = DateTimeOffset.Now;
                 try { if (File.Exists(e.Item.StatePath)) e.Item.Save(); } catch (Exception ex) { Log.Error($"구글 도착 기록 실패: {name}", ex); }
                 if (e.Announced) { finished++; Log.Info($"구글 서버에 올라감 확인: {name} ({(DateTime.Now - e.Since).TotalSeconds:0}초)"); }

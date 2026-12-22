@@ -115,7 +115,7 @@ public sealed class MainForm : Form
         recRight.Controls.Add(recButtons, 0, 0);
         recRight.Controls.Add(_btnMark, 0, 1);
         recTable.Controls.Add(recRight, 1, 1);
-        // 파형 자리: 녹음 중에는 파형, 저장하는 동안과 끝난 뒤 30초는 저장 진행 막대
+        // 파형 자리: 녹음 중에는 파형, 저장·업로드하는 동안과 끝난 뒤 30초는 저장 진행 막대
         var meterHost = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = 1, Margin = Padding.Empty };
         meterHost.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         meterHost.Controls.Add(_meter, 0, 0);
@@ -396,8 +396,18 @@ public sealed class MainForm : Form
     public void FinishSave(FinalizeResult r)
     {
         if (!_save.Visible) ShowSavePanel(true);
-        _save.Finish(r, _app.DriveAppRunning);
-        if (r.Ok && _app.DriveAppRunning) _saveHide.Start(); // 성공이면 30초 뒤 파형으로 돌아간다(경고가 있으면 남겨 둔다)
+        _save.Finish(r);
+        if (_save.WaitingFile != null) UpdateSaveCloud();
+        else if (r.Ok) _saveHide.Start(); // 성공이면 30초 뒤 파형으로 돌아간다(경고가 있으면 남겨 둔다)
+    }
+
+    /// <summary>「③ 구글에 올리기」 막대를 1초마다 고친다. 다 올라가면 30초 뒤 파형으로 돌아간다.</summary>
+    public void UpdateSaveCloud()
+    {
+        if (!_save.Visible && Visible) return;
+        if (_save.WaitingFile is not { } f) return;
+        var (step, text) = _app.Cloud.BarFor(f);
+        if (_save.ShowCloud(step, text)) _saveHide.Start();
     }
 
     /// <summary>창이 작업 표시줄 밑으로 들어가거나 화면 밖으로 나가지 않게 맞춘다(150% 배율 노트북 화면 대비).</summary>

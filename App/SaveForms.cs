@@ -75,10 +75,27 @@ public sealed class StepBar : Control
     public Color Accent { get; set; } = Color.FromArgb(26, 115, 232);
     public bool Muted { get; set; }
 
+    private readonly System.Windows.Forms.Timer _anim = new() { Interval = 40 };
+    private float _phase;
+
+    /// <summary>얼마나 됐는지 모르는 일: 가득 차지 않고 조각이 왔다 갔다 한다.</summary>
+    public bool Busy
+    {
+        get => _anim.Enabled;
+        set { if (value != _anim.Enabled) { _anim.Enabled = value; Invalidate(); } }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _anim.Dispose();
+        base.Dispose(disposing);
+    }
+
     public StepBar()
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         Height = 30;
+        _anim.Tick += (_, _) => { _phase = (_phase + 0.012f) % 2f; Invalidate(); };
     }
 
     public void Set(double value, string right)
@@ -99,7 +116,14 @@ public sealed class StepBar : Control
         using (var bg = new SolidBrush(Color.FromArgb(232, 234, 239)))
             g.FillPath(bg, track);
 
-        if (_value > 0)
+        if (Busy)
+        {
+            float w = box.Width * 0.22f, t = _phase <= 1 ? _phase : 2 - _phase;
+            using var mp = Pill(new RectangleF(box.X + (box.Width - w) * t, box.Y, w, h), r);
+            using var mb = new SolidBrush(ControlPaint.Light(Accent, 0.9f)); // 글자가 위에 겹쳐도 읽히게 옅게
+            g.FillPath(mb, mp);
+        }
+        else if (_value > 0)
         {
             var fill = new RectangleF(box.X, box.Y, Math.Max(h, box.Width * (float)_value), h);
             var c = Muted ? Color.FromArgb(160, 165, 175) : Accent;
@@ -111,9 +135,15 @@ public sealed class StepBar : Control
         using var f = new Font("맑은 고딕", 9.5f, FontStyle.Bold);
         var text = _right;
         var sz = g.MeasureString(text, f);
+        if (Busy)
+        {
+            using var db = new SolidBrush(Color.FromArgb(60, 64, 72));
+            g.DrawString(text, f, db, box.X + (box.Width - sz.Width) / 2, box.Y + (h - sz.Height) / 2);
+            return;
+        }
         bool inside = box.Width * _value > sz.Width + 20;
         using var tb = new SolidBrush(inside ? Color.White : Color.FromArgb(60, 64, 72));
-        float x = inside ? box.X + (float)(box.Width * _value) - sz.Width - 10 : box.X + (float)(box.Width * _value) + 8;
+        float x = inside ? box.X + (float)(box.Width * _value) - sz.Width - 10 : box.X + (_value > 0 ? Math.Max(h, (float)(box.Width * _value)) : 0) + 8;
         if (x + sz.Width > box.Right - 6) x = box.Right - sz.Width - 10;
         g.DrawString(text, f, tb, x, box.Y + (h - sz.Height) / 2);
     }
@@ -130,14 +160,20 @@ public sealed class StepBar : Control
 }
 
 /// <summary>
-/// 기존 창의 파형 자리에 나오는 저장 진행: ① m4a로 바꾸기 ② 구글 드라이브 폴더로 올리기.
-/// 구글 서버까지 올리는 것은 Drive 데스크톱이 하므로, ②는 드라이브 폴더(G:)에 넣는 진행이다.
+/// 기존 창의 파형 자리에 나오는 저장 진행: ① m4a로 바꾸기 ② 올릴 준비(드라이브 폴더 G:에 복사) ③ 구글에 올리기.
+/// ②가 초록 「완료」로 가득 차서 다 올라간 줄 알고 노트북을 끈 일이 있었다(12/17, 12/22).
+/// 초록색은 구글 서버 도착을 확인한 ③에만 쓴다.
 /// </summary>
 public sealed class SavePanel : TableLayoutPanel
 {
     private readonly Label _file = new() { AutoSize = true, Font = new Font("맑은 고딕", 10f, FontStyle.Bold), Margin = new Padding(3, 2, 3, 4) };
     private readonly StepBar _b1 = new() { Dock = DockStyle.Fill, Height = 26, Accent = Color.FromArgb(124, 77, 255) };
     private readonly StepBar _b2 = new() { Dock = DockStyle.Fill, Height = 26 };
+    private readonly StepBar _b3 = new() { Dock = DockStyle.Fill, Height = 26 };
+    private static readonly Color Step = Color.FromArgb(124, 77, 255);
+
+    /// <summary>구글 도착을 기다리는 파일. 기다릴 것이 없으면 null</summary>
+    public string? WaitingFile { get; private set; }
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(600, 0), ForeColor = Color.DimGray, Margin = new Padding(3, 4, 3, 2) };
 
     public SavePanel()
@@ -151,9 +187,11 @@ public sealed class SavePanel : TableLayoutPanel
         SetColumnSpan(_file, 2);
         Controls.Add(new Label { Text = "① m4a로 바꾸기", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 10, 3) }, 0, 1);
         Controls.Add(_b1, 1, 1);
-        Controls.Add(new Label { Text = "② 드라이브 폴더로 올리기", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 10, 3) }, 0, 2);
+        Controls.Add(new Label { Text = "② 올릴 준비", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 10, 3) }, 0, 2);
         Controls.Add(_b2, 1, 2);
-        Controls.Add(_status, 0, 3);
+        Controls.Add(new Label { Text = "③ 구글에 올리기", AutoSize = true, Anchor = AnchorStyles.Left, Font = new Font("맑은 고딕", 9f, FontStyle.Bold), Margin = new Padding(3, 6, 10, 3) }, 0, 3);
+        Controls.Add(_b3, 1, 3);
+        Controls.Add(_status, 0, 4);
         SetColumnSpan(_status, 2);
     }
 
@@ -162,9 +200,12 @@ public sealed class SavePanel : TableLayoutPanel
         _file.Text = "녹음을 저장하는 중…";
         _b1.Muted = false;
         _b1.Set(0, "대기");
-        _b2.Accent = Color.FromArgb(26, 115, 232);
-        if (willUpload) { _b2.Muted = false; _b2.Set(0, "대기"); }
-        else { _b2.Muted = true; _b2.Set(1, "올리지 않음 — 노트북에만 저장"); }
+        _b2.Accent = Step;
+        WaitingFile = null;
+        _b3.Busy = false;
+        _b3.Muted = !willUpload;
+        if (willUpload) { _b2.Muted = false; _b2.Set(0, "대기"); _b3.Set(0, "대기"); }
+        else { _b2.Muted = true; _b2.Set(1, "하지 않음"); _b3.Set(1, "올리지 않음 — 노트북에만 저장"); }
         _status.Text = "";
     }
 
@@ -180,7 +221,7 @@ public sealed class SavePanel : TableLayoutPanel
         }
     }
 
-    public void Finish(FinalizeResult r, bool driveAppRunning = true)
+    public void Finish(FinalizeResult r)
     {
         if (r.Item != null)
         {
@@ -190,15 +231,9 @@ public sealed class SavePanel : TableLayoutPanel
             if (r.Ok && r.Item.Uploaded)
             {
                 _b2.Muted = false;
-                _b2.Accent = Color.FromArgb(30, 150, 80);
-                _b2.Set(1, $"완료 · {mb:0.0}MB");
-                _status.Text = "✔ 드라이브 폴더에 들어갔습니다. 구글 서버로는 Drive 데스크톱이 이어서 올립니다(인터넷 연결 필요).";
-                _status.ForeColor = Color.FromArgb(20, 120, 60);
-                if (!driveAppRunning)
-                {
-                    _status.Text = "⚠ 드라이브 폴더에는 들어갔지만 Drive 데스크톱이 꺼져 있어 구글로 올라가지 않습니다. 시작 메뉴에서 「Google Drive」를 켜 주세요.";
-                    _status.ForeColor = Color.DarkRed;
-                }
+                _b2.Set(1, $"준비됨 · {mb:0.0}MB");
+                _status.Text = ""; // 구글로 올라가는 동안의 안내는 바로 아래 줄에 나온다
+                WaitingFile = r.Item.FileName;
             }
             else if (r.Ok)
             {
@@ -209,7 +244,8 @@ public sealed class SavePanel : TableLayoutPanel
             {
                 _b2.Muted = false;
                 _b2.Accent = Color.FromArgb(200, 40, 40);
-                _b2.Set(0.02, "못 올림");
+                _b2.Set(0.02, "못 넣음");
+                _b3.Set(0, "아직 못 올림");
                 _status.Text = "⚠ " + r.Message;
                 _status.ForeColor = Color.DarkRed;
             }
@@ -220,5 +256,22 @@ public sealed class SavePanel : TableLayoutPanel
             _status.ForeColor = r.Ok ? Color.DimGray : Color.DarkRed;
         }
         if (!r.Ok) SystemSounds.Exclamation.Play();
+    }
+
+    /// <summary>③ 막대를 지금 상태로. 다 끝났으면(또는 더 볼 것이 없으면) true</summary>
+    public bool ShowCloud(CloudWatch.Step step, string text)
+    {
+        _b3.Muted = step == CloudWatch.Step.Unconfirmed;
+        _b3.Busy = step == CloudWatch.Step.Uploading;
+        _b3.Accent = step switch
+        {
+            CloudWatch.Step.Done => Color.FromArgb(30, 150, 80),
+            CloudWatch.Step.Waiting => Color.FromArgb(200, 40, 40),
+            _ => Color.FromArgb(240, 150, 30),
+        };
+        _b3.Set(step == CloudWatch.Step.Done ? 1 : step == CloudWatch.Step.Waiting ? 0.02 : 0, text);
+        if (step is not (CloudWatch.Step.Done or CloudWatch.Step.Unconfirmed)) return false;
+        WaitingFile = null;
+        return true;
     }
 }

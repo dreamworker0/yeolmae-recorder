@@ -587,6 +587,7 @@ public sealed class TrayApp : ApplicationContext
     {
         _seconds++;
         if (_seconds % 2 == 0) Cloud.Poll();
+        _main.UpdateSaveCloud();
         OnCloudChanged(); // 시간이 지나 바뀌는 안내(3분·10분·20분)
         if (_seconds % 10 == 0) CheckAlerts();
         if (_seconds % 10 == 5) CheckPauseReminder();

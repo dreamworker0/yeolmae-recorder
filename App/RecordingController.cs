@@ -340,7 +340,7 @@ public sealed class RecordingController
                 {
                     NoteUploaded(r);
                     if (showProgress) SaveDone?.Invoke(r);
-                    Notice?.Invoke(r.Ok ? "녹음 저장 완료" : "녹음 저장 확인 필요", UploadMessage(r), !r.Ok);
+                    Notice?.Invoke(!r.Ok ? "녹음 저장 확인 필요" : r.Item?.Uploaded == true ? "녹음을 구글로 올리는 중 — 아직 끄지 마세요" : "녹음 저장 완료", UploadMessage(r), !r.Ok);
                     Changed?.Invoke();
                 });
             });
