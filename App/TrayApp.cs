@@ -30,6 +30,8 @@ public sealed class TrayApp : ApplicationContext
     public Schedule? Schedule { get; private set; }
     public string? DriveFolder { get; private set; }
     public RecordingController Controller { get; }
+    /// <summary>녹음이 구글 서버까지 올라갔는지 지켜봄</summary>
+    public CloudWatch Cloud { get; }
     public bool TestMode { get; }
     public bool FakeDrive { get; }
     public bool Exiting { get; private set; }
@@ -64,10 +66,17 @@ public sealed class TrayApp : ApplicationContext
             AutoStart.Apply(Settings.AutoStart);
         }
 
+        Cloud = null!; // 창이 먼저 있어야 만들 수 있다
         _main = new MainForm(this);
         _ = _main.Handle; // 뒤 스레드에서 BeginInvoke 하려면 핸들이 필요
 
         Controller = new RecordingController(_main, () => Settings, () => Schedule, upload: !TestMode || FakeDrive);
+        Cloud = new CloudWatch(_main, () => DriveAppRunning);
+        // 시험 모드 --offline-test: 인터넷이 끊긴 것처럼 흉내 낸다
+        if (TestMode && Environment.GetCommandLineArgs().Contains("--offline-test")) Cloud.Online = () => false;
+        Cloud.Changed += OnCloudChanged;
+        Cloud.Notice += ShowNotice;
+        Controller.CopiedToDrive += Cloud.Rescan;
         Controller.Changed += OnChanged;
         Controller.Notice += ShowNotice;
         Controller.Interrupted += ShowInterrupted;
@@ -110,6 +119,7 @@ public sealed class TrayApp : ApplicationContext
         _tick.Start();
 
         ReloadSchedule();
+        _main.BeginInvoke(Cloud.Rescan); // 지난번에 다 못 올리고 꺼진 녹음이 있으면 이어서 지켜본다
         try { Finalizer.CleanupOld(DateTimeOffset.Now); } catch (Exception ex) { Log.Error("오래된 로컬 원본 정리 실패", ex); }
 
         if (startup)
@@ -546,14 +556,38 @@ public sealed class TrayApp : ApplicationContext
 
     // ───────── 트레이 ─────────
 
-    private bool _lastKeepOn;
+    private string? _lastCloudText;
+
+    /// <summary>구글 업로드 안내가 바뀌는 순간에만 창·트레이 문구를 바꾼다</summary>
+    private void OnCloudChanged()
+    {
+        UpdateShutdownBlock();
+        var text = Cloud.Status()?.Text;
+        if (text == _lastCloudText) return;
+        _lastCloudText = text;
+        OnChanged();
+    }
+
+    /// <summary>
+    /// 저장·업로드가 끝나기 전에 노트북을 끄려고 하면 윈도우 종료 화면에 까닭을 띄우고 기다리게 한다.
+    /// 녹음 중에는 막지 않는다: 종료 신호가 오면 녹음을 이미 안전하게 닫았기 때문(다음에 켤 때 마무리).
+    /// </summary>
+    public void UpdateShutdownBlock()
+    {
+        string? why = null;
+        if (Controller is { IsRecording: false } && Cloud != null && !Exiting)
+        {
+            if (Controller.IsFinalizing) why = "녹음을 저장하는 중입니다(1분 안팎). 「취소」를 누르고 「구글 드라이브에 올라갔습니다」 알림이 뜬 뒤 꺼 주세요.";
+            else if (Cloud.ShouldKeepOn) why = "녹음을 구글로 올리는 중입니다(보통 2~3분). 「취소」를 누르고 「구글 드라이브에 올라갔습니다」 알림이 뜬 뒤 꺼 주세요.";
+        }
+        _main.SetShutdownBlock(why);
+    }
 
     private void Tick()
     {
         _seconds++;
-        // 「끄지 마세요」 안내가 끝나는 순간 창·트레이 문구를 바꾼다
-        bool keepOn = Controller.KeepOnNow;
-        if (keepOn != _lastKeepOn) { _lastKeepOn = keepOn; OnChanged(); }
+        if (_seconds % 2 == 0) Cloud.Poll();
+        OnCloudChanged(); // 시간이 지나 바뀌는 안내(3분·10분·20분)
         if (_seconds % 10 == 0) CheckAlerts();
         if (_seconds % 10 == 5) CheckPauseReminder();
         CheckResumeOffer();
@@ -607,7 +641,7 @@ public sealed class TrayApp : ApplicationContext
             text = $"● 녹음 중 {(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}\n{Controller.CurrentLabel}";
         }
         else text = Controller.IsFinalizing ? "열매똑똑 녹음 — 저장하는 중"
-            : Controller.KeepOnNow && Controller.KeepOnUntil is { } ku ? $"열매똑똑 녹음 — ⏳ {ku:HH:mm}까지 노트북 끄지 마세요(구글로 올리는 중)"
+            : Cloud.ShouldKeepOn ? "열매똑똑 녹음 — ⏳ 구글로 올리는 중, 노트북을 끄지 마세요"
             : "열매똑똑 녹음 — 대기 중";
         if (ScheduleStale) text += "\n⚠ 수업표 오래됨";
         if (DriveFolder == null) text += "\n⚠ 저장 폴더 못 찾음";

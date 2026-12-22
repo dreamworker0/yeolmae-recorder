@@ -15,7 +15,10 @@ public sealed class ArchiveItem
     /// <summary>정지할 때 「드라이브에 올리지 않음」을 골랐다. 자동으로 다시 올리지 않고, 지우지도 않는다.</summary>
     public bool Held { get; set; }
     public string? DrivePath { get; set; }
+    /// <summary>드라이브 폴더(G:)에 복사한 때. 구글 서버 도착은 CloudDoneAt</summary>
     public DateTimeOffset? UploadedAt { get; set; }
+    /// <summary>구글 서버까지 올라간 것을 확인한 때(0.3.6부터). 모르면 null</summary>
+    public DateTimeOffset? CloudDoneAt { get; set; }
 
     public string LocalPath => Path.Combine(AppPaths.Archive, FileName);
     public string StatePath => LocalPath + ".state.json";
@@ -273,6 +276,9 @@ public static class Finalizer
         {
             var since = item.Uploaded ? item.UploadedAt : item.LocalOnly ? (DateTimeOffset?)item.EncodedAt : null;
             if (since is not { } up || now - up < KeepLocal) continue;
+            // 드라이브 폴더에는 있어도 구글 서버에 아직 없으면 원본을 남겨 둔다
+            if (item.Uploaded && item.CloudDoneAt == null && item.DrivePath != null
+                && DriveSync.Check(item.DrivePath) is CloudState.Uploading or CloudState.NotReady) continue;
             TryDelete(item.LocalPath);
             TryDelete(item.StatePath);
             removed++;

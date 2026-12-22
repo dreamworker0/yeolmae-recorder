@@ -452,10 +452,10 @@ public sealed class MainForm : Form
             _lblTime.Text = "00:00:00";
             _meter.State = WaveformView.Mode.Idle;
             _meter.Clear();
-            if (!c.IsFinalizing && c.KeepOnNow && c.KeepOnUntil is { } u)
+            if (!c.IsFinalizing && _app.Cloud.Status() is { } cloud)
             {
-                _lblHint.Text = $"⏳ 구글 드라이브가 방금 녹음을 구글 서버로 올리는 중입니다. {u:HH:mm}까지는 노트북을 끄거나 덮지 마세요.";
-                _lblHint.ForeColor = Color.FromArgb(190, 100, 0);
+                _lblHint.Text = cloud.Text;
+                _lblHint.ForeColor = cloud.Level switch { 0 => Color.FromArgb(20, 120, 60), 1 => Color.FromArgb(190, 100, 0), _ => Color.DarkRed };
             }
             else
             {
@@ -542,8 +542,38 @@ public sealed class MainForm : Form
         base.OnHandleDestroyed(e);
     }
 
+    // ───────── 올리는 중에 노트북을 끄려고 하면 막기 ─────────
+    private const int WM_QUERYENDSESSION = 0x0011;
+    private string? _blockReason;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern bool ShutdownBlockReasonCreate(IntPtr hWnd, string reason);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ShutdownBlockReasonDestroy(IntPtr hWnd);
+
+    /// <summary>윈도우 종료 화면에 보일 까닭을 정한다. null이면 종료를 막지 않는다.</summary>
+    public void SetShutdownBlock(string? reason)
+    {
+        if (reason == _blockReason) return;
+        _blockReason = reason;
+        if (reason != null) ShutdownBlockReasonCreate(Handle, reason);
+        else ShutdownBlockReasonDestroy(Handle);
+    }
+
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == WM_QUERYENDSESSION)
+        {
+            _app.UpdateShutdownBlock(); // 1초마다 갱신하지만 바로 지금 상태로 판단한다
+            if (_blockReason != null)
+            {
+                Log.Warn("노트북 종료를 잠시 막음: " + _blockReason);
+                _app.ShowMain(); // 보이는 창이 없는 앱은 윈도우가 기다려 주지 않을 수 있다
+                m.Result = IntPtr.Zero;
+                return;
+            }
+        }
         if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == MarkHotkeyId)
         {
             _app.AddMark();

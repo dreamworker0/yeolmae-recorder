@@ -54,28 +54,18 @@ public sealed class RecordingController
     /// <summary>지금 「입력 없음」 경고 중이면 그 구간이 시작된 파일 위치(초)</summary>
     public double? LowInputSince { get; private set; }
 
-    /// <summary>
-    /// 드라이브 폴더에 복사한 뒤 구글 서버로 올라갈 때까지 기다릴 시간. 앱은 드라이브 폴더 복사까지만 하고,
-    /// 구글로 올리는 일은 Drive 데스크톱이 따로 한다. 복사 10초 뒤 노트북을 꺼서 안 올라간 일이 있었다(12/17).
-    /// 40MB를 느린 와이파이(2Mbps)로 올려도 3분 안쪽.
-    /// </summary>
-    public static readonly TimeSpan DriveSyncGrace = TimeSpan.FromMinutes(3);
-
-    /// <summary>이 시각까지는 노트북을 끄지 말라고 안내한다(마지막으로 드라이브 폴더에 복사한 때 + 3분). 없으면 null</summary>
-    public DateTime? KeepOnUntil { get; private set; }
-
-    /// <summary>지금 「끄지 마세요」 안내 중인가</summary>
-    public bool KeepOnNow => KeepOnUntil is { } u && DateTime.Now < u;
+    /// <summary>드라이브 폴더에 새 파일을 복사했다(이제 구글 서버로 올라가는지 지켜볼 차례)</summary>
+    public event Action? CopiedToDrive;
 
     private void NoteUploaded(FinalizeResult r)
     {
-        if (r.Ok && r.Item?.Uploaded == true) KeepOnUntil = DateTime.Now + DriveSyncGrace;
+        if (r.Item?.Uploaded == true) CopiedToDrive?.Invoke();
     }
 
-    /// <summary>드라이브에 올린 결과를 알리는 말: 끄지 말라는 안내를 붙인다</summary>
-    private string UploadMessage(FinalizeResult r) =>
-        r.Ok && r.Item?.Uploaded == true && KeepOnUntil is { } u
-            ? $"{r.Message}\n구글 드라이브가 구글 서버로 올리는 데 2~3분 걸립니다. {u:HH:mm}까지는 노트북을 끄지 마세요."
+    /// <summary>드라이브 폴더에 복사한 결과를 알리는 말: 끄지 말라는 안내를 붙인다</summary>
+    private static string UploadMessage(FinalizeResult r) =>
+        r.Ok && r.Item?.Uploaded == true
+            ? $"{r.Item.FileName}\n인터넷이 연결되어 있으면 2~3분 안에 구글로 올라갑니다. 「구글 드라이브에 올라갔습니다」 알림이 뜬 뒤 노트북을 꺼 주세요."
             : r.Message;
 
     /// <summary>마무리(변환·복사)는 한 번에 하나씩: 이름이 겹치지 않게.</summary>
@@ -386,7 +376,7 @@ public sealed class RecordingController
             {
                 NoteUploaded(r);
                 SaveDone?.Invoke(r);
-                Notice?.Invoke(r.Ok ? "드라이브에 올렸습니다" : "드라이브에 못 올렸습니다", UploadMessage(r), !r.Ok);
+                Notice?.Invoke(r.Ok ? "드라이브 폴더에 넣었습니다" : "드라이브에 못 올렸습니다", UploadMessage(r), !r.Ok);
                 Changed?.Invoke();
             });
         });
@@ -407,7 +397,8 @@ public sealed class RecordingController
             var fail = t.Result.Count - ok;
             _ui.BeginInvoke(() =>
             {
-                if (ok > 0) Notice?.Invoke("드라이브에 올렸습니다", $"밀려 있던 녹음 {ok}개를 올렸습니다.", false);
+                if (ok > 0) CopiedToDrive?.Invoke();
+                if (ok > 0) Notice?.Invoke("드라이브 폴더에 넣었습니다", $"밀려 있던 녹음 {ok}개를 올렸습니다.", false);
                 else if (announce && fail > 0) Notice?.Invoke("아직 못 올렸습니다", $"드라이브에 못 올린 녹음 {fail}개. 드라이브 연결을 확인해 주세요.", true);
                 else if (announce) Notice?.Invoke("드라이브", "올릴 녹음이 없습니다.", false);
                 Changed?.Invoke();

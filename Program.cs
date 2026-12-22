@@ -155,6 +155,21 @@ internal static class Program
             Check("잘림: 무음은 0", "0개", $"{silent}개");
         }
 
+        // 구글 서버 도착 확인(드라이브 번호)
+        {
+            Check("번호 local-…: 올리는 중", "Uploading", DriveSync.FromId("local-171386").ToString());
+            Check("번호 진짜: 올라감", "Done", DriveSync.FromId("1ZzTxkq6bmPeOQNdO\0").ToString());
+            Check("번호 없음: 모름", "Unknown", DriveSync.FromId("").ToString());
+            var f = Path.Combine(AppPaths.Root, "번호시험.bin");
+            File.WriteAllText(f, "x");
+            Check("번호를 못 읽는 파일: 모름", "Unknown", DriveSync.Check(f).ToString());
+            File.WriteAllText(f + ":user.drive.id", "local-1");
+            Check("파일에서 번호 읽기", "Uploading", DriveSync.Check(f).ToString());
+            File.Delete(f);
+            Check("받는 쪽이 옮겨 간 파일: 올라감", "Done", DriveSync.Check(f).ToString());
+            Check("드라이브 폴더 없음: 나중에 다시", "NotReady", DriveSync.Check(Path.Combine(AppPaths.Root, "없는폴더", "a.m4a")).ToString());
+        }
+
         // 같은 이름이 있을 때 _2, _3
         var dummy1 = Path.Combine(AppPaths.Archive, "이름시험_20261210_1700.m4a");
         var dummy2 = Path.Combine(AppPaths.Archive, "이름시험_20261210_1700_2.m4a");
